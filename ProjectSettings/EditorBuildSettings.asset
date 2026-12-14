@@ -1,0 +1,14 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1045 &1
+EditorBuildSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Scenes:
+  - enabled: 1
+    path: Assets/ToioPlayground/Playground.unity
+    guid: e51ca3fffa9ce664193a9350cb65daa9
+  m_configObjects:
+    com.unity.xr.management.loader_settings: {fileID: 11400000, guid: 4dc2103f86624fa44a5e796955022afb, type: 2}
+    com.unity.xr.openxr.settings4: {fileID: 11400000, guid: e4cb5c6cb8649c84c85aa04a8f52c5a9, type: 2}
+  m_UseUCBPForAssetBundles: 0
