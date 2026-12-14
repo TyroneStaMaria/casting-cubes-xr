@@ -10,6 +10,17 @@ namespace toio.Playground
     internal sealed class PlaygroundPanel
     {
         const int Width = 368, Height = 740, Padding = 24;
+        const float MetersPerPixel = .00058f;
+        const string LayoutKey = "toio.playground.menu";
+
+        [Serializable]
+        sealed class Layout
+        {
+            public bool left;
+            public float height, depth;
+            public float tilt = 45, scale = 1;
+        }
+
         public static readonly Color Mint = new Color32(125, 242, 201, 255);
         public static readonly Color Amber = new Color32(255, 194, 103, 255);
         static readonly Color Ink = new Color32(14, 26, 40, 255);
@@ -22,7 +33,10 @@ namespace toio.Playground
         readonly bool headset = ToioMRSetup.OnHeadset;
         readonly Text status;
         readonly Text detail;
-        bool placed;
+        Layout layout = new();
+        bool placed, leftReady, rightReady;
+        Vector2? aim;
+        public Vector3 TouchNormal { get; private set; }
         float aspect;
         int y;
 
@@ -34,9 +48,11 @@ namespace toio.Playground
             canvas.sortingOrder = 10;
             if (headset)
             {
+                if (PlayerPrefs.HasKey(LayoutKey))
+                    JsonUtility.FromJsonOverwrite(PlayerPrefs.GetString(LayoutKey), layout);
                 var rt = (RectTransform)canvas.transform;
                 rt.sizeDelta = new Vector2(Width, Height);
-                rt.localScale = Vector3.one * .00053f;
+                rt.localScale = Vector3.one * MetersPerPixel;
             }
             else
             {
@@ -111,22 +127,46 @@ namespace toio.Playground
 
         public void Row(params (string label, Action action, Color accent)[] items)
         {
+            int height = headset ? 55 : 49;
             float w = (Width - Padding * 2f - 8 * (items.Length - 1)) / items.Length;
             float x = Padding;
             foreach (var (label, action, accent) in items)
             {
-                var rect = Element(label, panel, x, y, w, 49);
+                var rect = Element(label, panel, x, y, w, height);
                 bool active = accent.a > 0;
                 var background = rect.gameObject.AddComponent<Image>();
                 background.color = active ? accent : Slate;
-                Label(label, rect, 0, 0, w, 49, 18, active ? Ink : Color.white, true, true);
+                Label(label, rect, 0, 0, w, height, 18, active ? Ink : Color.white, true, true);
                 buttons.Add((background, background.color, action));
                 x += w + 8;
             }
-            y += 57;
+            y += height + 8;
         }
 
-        public void Place(ToioMRSetup setup, bool besideBoard)
+        public void AdjustMenu(Action done)
+        {
+            Section("01     POSITION ON THE MAT");
+            Row(("Left side", () => layout.left = true, default),
+                ("Right side", () => layout.left = false, default));
+            Row(("Closer", () => layout.depth = Mathf.Max(-.16f, layout.depth - .04f), default),
+                ("Farther", () => layout.depth = Mathf.Min(.16f, layout.depth + .04f), default));
+            Row(("Lower", () => layout.height = Mathf.Max(0, layout.height - .03f), default),
+                ("Higher", () => layout.height = Mathf.Min(.18f, layout.height + .03f), default));
+            Section("02     ANGLE AND SIZE");
+            Row(("More upright", () => layout.tilt = Mathf.Max(15, layout.tilt - 10), default),
+                ("Flatter", () => layout.tilt = Mathf.Min(75, layout.tilt + 10), default));
+            Row(("Smaller", () => layout.scale = Mathf.Max(.8f, layout.scale - .1f), default),
+                ("Larger", () => layout.scale = Mathf.Min(1.3f, layout.scale + .1f), default));
+            Section("03     KEEP THIS LAYOUT");
+            Row(("Reset", () => layout = new Layout(), default), ("Done", () =>
+            {
+                PlayerPrefs.SetString(LayoutKey, JsonUtility.ToJson(layout));
+                PlayerPrefs.Save();
+                done();
+            }, Mint));
+        }
+
+        public void Place(ToioMRSetup setup, MatPlacement placement)
         {
             if (!setup.ViewCamera) return;
             if (!headset)
@@ -142,12 +182,20 @@ namespace toio.Playground
                 return;
             }
             var root = panel.parent;
-            if (besideBoard)
+            if (placement != null || setup.IsAligned)
             {
+                // Stay still while hands are busy, then use the same mat-relative pose through Apply, Save and Load.
+                if (placement?.Dragging == true) return;
                 var board = setup.board;
-                root.SetPositionAndRotation(
-                    board.transform.TransformPoint(board.SizeMeters.x / 2f + .131f, .145f, 0),
-                    board.transform.rotation * Quaternion.Euler(46, 0, 0));
+                var mat = placement?.Preview ?? new Pose(board.transform.position, board.transform.rotation);
+                float scale = MetersPerPixel * layout.scale;
+                root.localScale = Vector3.one * scale;
+                float side = board.SizeMeters.x * .5f + Width * scale * .5f + .065f;
+                float bottom = .02f + layout.height;
+                float center = bottom + Height * scale * .5f * Mathf.Cos(layout.tilt * Mathf.Deg2Rad);
+                var offset = new Vector3(layout.left ? -side : side, center, layout.depth);
+                root.SetPositionAndRotation(mat.position + mat.rotation * offset,
+                    mat.rotation * Quaternion.Euler(layout.tilt, 0, 0));
                 placed = false;
             }
             else if (!placed)
@@ -155,22 +203,69 @@ namespace toio.Playground
                 var eye = setup.ViewCamera.transform;
                 var forward = Vector3.ProjectOnPlane(eye.forward, Vector3.up).normalized;
                 if (forward.sqrMagnitude < .5f || eye.position.sqrMagnitude < .0001f) return;
+                root.localScale = Vector3.one * MetersPerPixel;
                 root.SetPositionAndRotation(eye.position + forward * .58f - Vector3.up * .075f,
                     Quaternion.LookRotation(forward, Vector3.up));
                 placed = true;
             }
         }
 
-        public bool Point(Ray ray, bool click, out Vector3 hit)
+        bool Touch(ToioMRSetup.HandContact? hand, ref bool ready, out Vector2 local, out bool tap)
+        {
+            local = default;
+            tap = false;
+            if (!hand.HasValue)
+            {
+                ready = false;
+                return false;
+            }
+            var tip = hand.Value.tip;
+            float front = Vector3.Dot(panel.position - tip, panel.forward);
+            local = panel.InverseTransformPoint(tip);
+            if (!panel.rect.Contains(local) || front < -.04f || front > .055f)
+            {
+                ready = false;
+                return false;
+            }
+            // Arm on the way in, then require a finger lift before another tap, even across page changes.
+            if (front > .02f && !hand.Value.pinching) ready = true;
+            tap = ready && (front <= .006f || hand.Value.down);
+            if (tap) ready = false;
+            return true;
+        }
+
+        public bool Point(ToioMRSetup setup, bool click, out Vector3 hit)
         {
             hit = default;
+            TouchNormal = default;
             Vector2 local;
             if (headset)
             {
-                var plane = new Plane(panel.forward, panel.position);
-                if (!plane.Raycast(ray, out float distance)) return false;
-                hit = ray.GetPoint(distance);
-                local = panel.InverseTransformPoint(hit);
+                bool left = Touch(setup.LeftHand, ref leftReady, out var leftPoint, out bool leftTap);
+                bool right = Touch(setup.RightHand, ref rightReady, out var rightPoint, out bool rightTap);
+                if (left || right)
+                {
+                    local = left && !rightTap ? leftPoint : rightPoint;
+                    TouchNormal = -panel.forward;
+                    click = leftTap || rightTap;
+                    aim = null;
+                }
+                else
+                {
+                    var plane = new Plane(panel.forward, panel.position);
+                    if (!setup.HasPointer || !plane.Raycast(setup.Pointer, out float distance))
+                    {
+                        aim = null;
+                        foreach (var (image, color, _) in buttons) image.color = color;
+                        return false;
+                    }
+                    local = panel.InverseTransformPoint(setup.Pointer.GetPoint(distance));
+                    // Smooth small aim changes, including the motion of closing a pinch.
+                    if (aim is Vector2 previous && Vector2.Distance(local, previous) < 75)
+                        local = Vector2.Lerp(previous, local, 1 - Mathf.Exp(-28 * Time.unscaledDeltaTime));
+                    aim = local;
+                }
+                hit = panel.TransformPoint(local);
             }
             else
             {
@@ -183,8 +278,14 @@ namespace toio.Playground
             foreach (var (image, color, action) in buttons)
             {
                 var rect = image.rectTransform;
-                bool over = inside && rect.rect.Contains(rect.InverseTransformPoint(panel.TransformPoint(local)));
-                image.color = over ? Color.Lerp(color, Color.white, .22f) : color;
+                var bounds = rect.rect;
+                if (headset)
+                {
+                    bounds.min -= Vector2.one * 3;
+                    bounds.max += Vector2.one * 3;
+                }
+                bool over = inside && bounds.Contains(rect.InverseTransformPoint(panel.TransformPoint(local)));
+                image.color = over ? Color.Lerp(color, Color.white, .35f) : color;
                 if (over && click) invoke = action;
             }
             invoke?.Invoke();

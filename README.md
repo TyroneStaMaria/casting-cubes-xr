@@ -12,7 +12,7 @@ A single-user toio playground for Meta Quest 3 and 3S. Open this folder in Unity
 
 1. Install Android Build Support with its SDK, NDK and OpenJDK. In **File > Build Profiles**, switch to **Android**. With Playground open, choose **Tools > toio > Quest > Build Fast APK** for headset testing. Install `Builds/ToioPlayground-Dev.apk` on the headset.
 2. Once installed on a headset, **Auto** uses Bluetooth. Place two powered cubes on the simple Position ID playmat. Allow Nearby devices and press each cube’s button in the order you want to assign the rover roles.
-3. Quest uses tracked hands only. Point and pinch to choose **Drag mat**, **Touch two corners**, or **Scan board QR**. For corners, touch the top left and then the top right with your index fingertip, pinching at each. QR scanning requests spatial data access. Check the outline, optionally **Save** the alignment on this headset, then choose **Use this board**.
+3. Quest uses tracked hands only. Tap a button with your index fingertip or point and pinch to choose **Drag mat**, **Touch two corners**, or **Scan board QR**. For corners, touch the top left and then the top right with your index fingertip, pinching at each. QR scanning requests spatial data access. Check the outline, optionally **Save** the alignment on this headset, then choose **Use this board**.
 
 ### If the Quest says “No cubes connected”
 
@@ -33,8 +33,14 @@ For a Bluetooth diagnostic, run `adb logcat -s BlePlugin` during a retry. **Scan
 Choose **Drag mat** during setup, or **Align board → Drag mat** to adjust an existing position. You can do this without any cubes.
 
 1. On Quest, choose **Touch center**, touch the physical mat center with your index fingertip and pinch to set its position and height. Use **Lower 5 mm** or **Raise 5 mm** to fine-tune the height. **Bring here** brings a lost outline back in front of you.
-2. Reach either hand inside the outline, within 6 cm of the preview. Pinch your thumb and index finger together and move your hand to slide the mat. Open your fingers to release. Grab a gold corner the same way to rotate around the white ring. No aiming is needed. The arrow points to the top edge. The mat keeps its height and physical size. In desktop Play Mode, drag with the left mouse button.
-3. For an optional cube reference, place an assigned cube on the mat and drag its colored ring over its base. This pins the rotation center at that measured mat position. Put a second cube far away, or move the same cube to another spot. Drag a gold corner until the second position lines up. Drag empty space to return the pivot to the center.
-4. **Apply** returns to the alignment menu. **Cancel** discards the preview. On Quest, choose **Save** to replace the saved position, then **Use this board**.
+2. Pinch inside the outline within 8 cm of the preview and move one hand to slide the mat. Open your fingers to release. The arrow points to the top edge.
+3. Pinch a gold corner and keep holding it. Pinch the diagonally opposite gold ring with your other hand. Turn both hands around the white pivot. Release either pinch to stop. The mat keeps its height and size. In desktop Play Mode, use the left mouse button to drag the interior or turn a corner.
+4. For an optional cube reference, drag an assigned cube’s colored ring over its base to pin the pivot there. Put a second cube far away, or move the same cube to another spot. Turn the mat until the second position lines up. Drag empty space to return the pivot to the center.
+5. **Apply** returns to the alignment menu. **Cancel** discards the preview. On Quest, choose **Save** to replace the saved position, then **Use this board**.
+
+## Quest menu and drawing
+
+- Choose **Adjust menu** beside the preview or aligned mat. Switch sides, bring the panel closer, or adjust its height, tilt and size. **Done** remembers the layout on the headset. **Reset** restores the defaults. The menu follows the mat when you apply or load an alignment.
+- Select a rover and choose **Draw**. Lower either index fingertip onto the mat inside the gold line. Trace a route directly on the table without pinching. Lift your finger to finish and send the selected rover along the route. A tap, leaving the drawing area, or losing tracking cancels the stroke.
 
 The Android bootstrap creates the rig, hands and passthrough from **Toio MR Setup**. Keep one setup and leave the rig out of the hierarchy. Keep standard URP post-processing enabled for the DX11 Editor and leave Meta’s on-tile recommendation ignored.

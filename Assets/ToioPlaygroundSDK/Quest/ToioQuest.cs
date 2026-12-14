@@ -93,6 +93,7 @@ namespace toio.Playground
             contact = new ToioMRSetup.HandContact
             {
                 point = (tip + thumbTip) * .5f,
+                tip = tip,
                 pinching = pinching,
                 down = pinching && !wasPinching
             };

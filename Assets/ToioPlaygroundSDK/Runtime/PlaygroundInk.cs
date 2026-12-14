@@ -8,8 +8,11 @@ namespace toio.Playground
     {
         readonly Material material;
         readonly ToioBoard board;
-        readonly LineRenderer beam, cursor, outline, trail, target;
+        readonly LineRenderer beam, cursor, outline, trail, target, drawArea;
+        readonly LineRenderer[] corners = new LineRenderer[4];
+        readonly MaterialPropertyBlock colors = new();
         readonly Transform handles, pivot;
+        Vector2[] lastRoute = System.Array.Empty<Vector2>();
         readonly List<(ToioActor actor, LineRenderer ring, LineRenderer guide)> selections = new();
 
         public PlaygroundInk(Transform root, ToioBoard board, Material ink)
@@ -21,7 +24,12 @@ namespace toio.Playground
             // The board is inactive until the first alignment. Its preview must still be visible.
             outline = Line(root, "Mat bounds", .002f, PlaygroundPanel.Mint);
             outline.loop = true;
-            trail = Line(board.transform, "Drawn route", .0025f, PlaygroundPanel.Amber);
+            trail = Line(board.transform, "Drawn route", .003f, PlaygroundPanel.Amber);
+            trail.numCapVertices = 4;
+            drawArea = Line(board.transform, "Drawing area", .001f, PlaygroundPanel.Amber);
+            drawArea.transform.localPosition = Vector3.up * .001f;
+            drawArea.loop = true;
+            drawArea.enabled = false;
             target = Ring(board.transform, "Target", .014f, .0025f, PlaygroundPanel.Amber);
             var half = board.SizeMeters * .5f;
             outline.positionCount = 4;
@@ -32,9 +40,11 @@ namespace toio.Playground
             handles = new GameObject("Mat placement").transform;
             handles.SetParent(outline.transform, false);
             handles.gameObject.SetActive(false);
-            for (int i = 0; i < 4; i++)
-                Ring(handles, "Turn", MatPlacement.CornerRadius, .003f, PlaygroundPanel.Amber)
-                    .transform.localPosition = outline.GetPosition(i);
+            for (int i = 0; i < corners.Length; i++)
+            {
+                corners[i] = Ring(handles, "Turn", MatPlacement.CornerRadius, .004f, PlaygroundPanel.Amber);
+                corners[i].transform.localPosition = outline.GetPosition(i);
+            }
             pivot = Ring(handles, "Rotation center", .008f, .0025f, Color.white).transform;
             var arrow = Line(handles, "Top edge", .003f, PlaygroundPanel.Mint);
             arrow.positionCount = 3;
@@ -54,10 +64,14 @@ namespace toio.Playground
             line.widthMultiplier = width;
             line.sharedMaterial = material;
             line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            var block = new MaterialPropertyBlock();
-            block.SetColor("_BaseColor", color);
-            line.SetPropertyBlock(block);
+            Tint(line, color);
             return line;
+        }
+
+        void Tint(LineRenderer line, Color color)
+        {
+            colors.SetColor("_BaseColor", color);
+            line.SetPropertyBlock(colors);
         }
 
         LineRenderer Ring(Transform parent, string name, float radius, float width, Color color)
@@ -70,7 +84,8 @@ namespace toio.Playground
             return ring;
         }
 
-        public void Pointer(ToioMRSetup setup, Vector3 hit, bool show, bool onBoard, MatPlacement placement)
+        public void Pointer(ToioMRSetup setup, Vector3 hit, bool show, bool onBoard, MatPlacement placement,
+                            Vector3 touchNormal = default, bool writing = false)
         {
             outline.enabled = setup.IsAligned || placement != null;
             if (handles.gameObject.activeSelf != (placement != null)) handles.gameObject.SetActive(placement != null);
@@ -78,6 +93,17 @@ namespace toio.Playground
             {
                 outline.transform.SetPositionAndRotation(placement.Preview.position, placement.Preview.rotation);
                 pivot.localPosition = placement.Pivot + Vector3.up * .003f;
+                if (ToioMRSetup.OnHeadset)
+                {
+                    for (int i = 0; i < corners.Length; i++)
+                    {
+                        bool held = i == placement.HeldCorner || placement.Turning;
+                        bool waiting = placement.HeldCorner >= 0 && i == placement.OppositeCorner;
+                        corners[i].enabled = placement.HeldCorner < 0 || i == placement.HeldCorner || waiting;
+                        corners[i].widthMultiplier = waiting && !held ? .007f : .004f;
+                        Tint(corners[i], held ? PlaygroundPanel.Mint : PlaygroundPanel.Amber);
+                    }
+                }
                 foreach (var (actor, _, guide) in selections)
                 {
                     guide.enabled = placement.TryCubePoint(actor, out var point);
@@ -86,10 +112,17 @@ namespace toio.Playground
             }
             else if (setup.IsAligned)
                 outline.transform.SetPositionAndRotation(board.transform.position, board.transform.rotation);
+            bool touching = touchNormal != Vector3.zero;
             cursor.enabled = show;
-            cursor.transform.SetPositionAndRotation(hit, onBoard ? outline.transform.rotation :
-                Quaternion.FromToRotation(Vector3.up, -setup.Pointer.direction));
-            beam.enabled = setup.HasPointer && ToioMRSetup.OnHeadset && !(placement != null && onBoard);
+            if (show)
+            {
+                var normal = onBoard ? outline.transform.up : touching ? touchNormal : -setup.Pointer.direction;
+                cursor.transform.SetPositionAndRotation(hit + normal * .003f, onBoard ? outline.transform.rotation :
+                    Quaternion.FromToRotation(Vector3.up, normal));
+                Tint(cursor, writing ? PlaygroundPanel.Amber : Color.white);
+                cursor.transform.localScale = Vector3.one * (writing ? .6f : 1);
+            }
+            beam.enabled = setup.HasPointer && ToioMRSetup.OnHeadset && !touching && !(placement != null && onBoard);
             if (!beam.enabled) return;
             beam.useWorldSpace = true;
             beam.positionCount = 2;
@@ -97,11 +130,32 @@ namespace toio.Playground
             beam.SetPosition(1, show ? hit : setup.Pointer.GetPoint(.65f));
         }
 
+        public void ShowDrawArea(bool show)
+        {
+            drawArea.enabled = show;
+            if (!show) return;
+            var r = board.PlayableRect;
+            drawArea.positionCount = 4;
+            drawArea.SetPosition(0, board.MatToLocal(r.min));
+            drawArea.SetPosition(1, board.MatToLocal(new Vector2(r.xMax, r.yMin)));
+            drawArea.SetPosition(2, board.MatToLocal(r.max));
+            drawArea.SetPosition(3, board.MatToLocal(new Vector2(r.xMin, r.yMax)));
+        }
+
+        public void DrawPoint(int index, Vector2 dots)
+        {
+            trail.positionCount = index + 1;
+            trail.SetPosition(index, board.MatToLocal(dots) + Vector3.up * .003f);
+        }
+
+        public void RestoreRoute() => Route(lastRoute);
+
         public void Route(Vector2[] dots)
         {
+            lastRoute = dots;
             trail.positionCount = dots.Length;
             for (int i = 0; i < dots.Length; i++)
-                trail.SetPosition(i, board.transform.InverseTransformPoint(board.MatToWorld(dots[i])) + Vector3.up * .003f);
+                trail.SetPosition(i, board.MatToLocal(dots[i]) + Vector3.up * .003f);
         }
 
         public void MarkActor(ToioActor actor)

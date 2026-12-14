@@ -22,12 +22,16 @@ namespace toio.Playground
         public Material lineMaterial;
 
         enum Tool { Move, Draw, Block }
+        const float TouchHeight = .012f, LiftHeight = .028f;
         Tool tool;
-        bool together, wasHeld, drawing, dragging, setupPage, wasAligned, wasReplaying, wasRecording;
+        bool together, wasHeld, dragging, setupPage, adjustingMenu, wasAligned, wasReplaying, wasRecording;
         ToioActor picked;
         int selected, corner;
         Vector3 topLeft;
         readonly List<Vector2> stroke = new();
+        readonly List<Vector2> waypoints = new();
+        bool drawing, penLeft, leftRaised, rightRaised;
+        Vector2 pen, lastContact;
         readonly List<ToioObstacle> blocks = new();
         PlaygroundPanel panel;
         PlaygroundInk ink;
@@ -37,6 +41,8 @@ namespace toio.Playground
         float feedbackUntil, nextStatus;
         ToioActor Actor => manager.actors[selected];
         ToioBoard Board => manager.board;
+        bool TableDrawing => ToioMRSetup.OnHeadset && tool == Tool.Draw && setup.IsAligned &&
+                             !setupPage && !adjustingMenu && !recorder.IsReplaying;
 
         void Start()
         {
@@ -73,6 +79,7 @@ namespace toio.Playground
 
         void Select(int index)
         {
+            if (drawing) EndStroke(false);
             selected = index;
             together = false;
             BuildPanel();
@@ -88,12 +95,19 @@ namespace toio.Playground
         void BuildPanel()
         {
             wasRecording = recorder.IsRecording;
+            ink.ShowDrawArea(TableDrawing);
+            if (!TableDrawing) leftRaised = rightRaised = false;
             panel.Reset();
-            if (placement != null)
+            if (adjustingMenu)
+            {
+                panel.AdjustMenu(() => { adjustingMenu = false; BuildPanel(); });
+                if (!setupPage) panel.Row(("Stop all", Stop, Amber));
+            }
+            else if (placement != null)
             {
                 panel.Section("01     DRAG THE MAT");
                 panel.Note(ToioMRSetup.OnHeadset
-                    ? "Reach in and pinch to slide the mat. Grab a gold corner to rotate. Release to let go."
+                    ? "Pinch inside to slide. To turn, pinch two opposite gold corners, one with each hand."
                     : "Drag inside to move. Drag a gold corner to rotate. The arrow marks the top edge.");
                 if (ToioMRSetup.OnHeadset)
                 {
@@ -107,7 +121,7 @@ namespace toio.Playground
                               ("Raise 5 mm", () => { placement.AdjustHeight(.005f); BuildPanel(); }, default));
                 }
                 panel.Section("02     OPTIONAL CUBE GUIDE");
-                panel.Note("Drag a colored ring onto its cube. Then turn a gold corner to line up a second cube.");
+                panel.Note("Drag a colored ring onto its cube. Turn the mat around that point to line up another cube.");
                 panel.Section("03     CHECK THE OUTLINE");
                 panel.Row(("Apply", () => FinishPlacement(true), Mint),
                           ("Cancel", () => FinishPlacement(false), default));
@@ -158,6 +172,8 @@ namespace toio.Playground
                 panel.Row((recorder.IsRecording ? "Save" : "Record", Record, recorder.IsRecording ? Amber : default),
                     (recorder.IsReplaying ? "End replay" : "Replay", Replay, recorder.IsReplaying ? Mint : default));
             }
+            if (ToioMRSetup.OnHeadset && !adjustingMenu && (setup.IsAligned || placement != null))
+                panel.Row(("Adjust menu", () => { adjustingMenu = true; BuildPanel(); }, default));
             nextStatus = 0;
         }
 
@@ -196,10 +212,11 @@ namespace toio.Playground
                 BuildPanel();
                 return;
             }
-            if (recorder.IsReplaying || !Actor.IsTracked) return;
+            if (recorder.IsReplaying) return;
+            ink.Route(route.points);
+            if (!Actor.IsTracked) return;
             route.actor = Actor;
             route.Play();
-            ink.Route(route.points);
         }
 
         void UpdateBoardVisibility()
@@ -242,16 +259,16 @@ namespace toio.Playground
             BuildPanel();
         }
 
-        void TouchCorner()
+        void TouchCorner(Vector3 tip)
         {
             if (corner == 1)
             {
-                topLeft = setup.Tip;
+                topLeft = tip;
                 corner = 2;
                 return;
             }
-            if (Vector3.Distance(topLeft, setup.Tip) < Board.SizeMeters.x * .5f) return;
-            setup.Align(topLeft, setup.Tip);
+            if (Vector3.Distance(topLeft, tip) < Board.SizeMeters.x * .5f) return;
+            setup.Align(topLeft, tip);
             setup.Status = "Check the outline at all four corners.";
             corner = 0;
             BuildPanel();
@@ -260,8 +277,9 @@ namespace toio.Playground
         void Stop()
         {
             placement?.Release();
+            if (drawing) EndStroke(false);
             picked = null;
-            dragging = drawing = false;
+            dragging = false;
             manager.StopAll();
         }
 
@@ -276,7 +294,7 @@ namespace toio.Playground
                 BuildPanel();
             }
             if (!ToioMRSetup.OnHeadset && Keyboard.current?.spaceKey.wasPressedThisFrame == true) Stop();
-            panel.Place(setup, setup.IsAligned && !setupPage);
+            panel.Place(setup, placement);
             ProcessPointer();
             ink.Destination(Actor, together, setup.IsAligned && placement == null);
             if (Time.unscaledTime >= nextStatus)
@@ -290,22 +308,30 @@ namespace toio.Playground
 
         string Hint()
         {
+            if (adjustingMenu) return "Tap or point and pinch. Done saves this layout relative to your mat.";
             if (placement != null)
             {
                 if (placement.SettingCenter) return "Touch the mat center with your index fingertip, then pinch.";
+                if (ToioMRSetup.OnHeadset && placement.HeldCorner >= 0)
+                    return placement.Turning ? "Turn both hands around the white ring. Release either pinch to stop."
+                        : "Keep pinching. Pinch the opposite gold ring with your other hand.";
                 if (placement.CubePinned) return "The white ring stays fixed while you turn. Drag empty space to reset the pivot.";
                 return ToioMRSetup.OnHeadset
-                    ? "A small white ring shows where you can grab. Touch center sets the height."
+                    ? "Pinch within 8 cm of the outline. Touch center sets the height. The arrow marks the top."
                     : "Hold the left mouse button to drag. The white ring marks the rotation center.";
             }
             if (setupPage)
             {
                 if (corner > 0) return $"Touch the top {(corner == 1 ? "left" : "right")} corner with your index fingertip, then pinch.";
-                return string.IsNullOrEmpty(setup.Status) ? "Choose an alignment method for your Position ID mat." : setup.Status;
+                if (!string.IsNullOrEmpty(setup.Status)) return setup.Status;
+                return ToioMRSetup.OnHeadset ? "Tap a button or point and pinch to choose an alignment method."
+                    : "Choose an alignment method for your Position ID mat.";
             }
             if (recorder.IsReplaying) return "Showing recorded poses. Connect again after replay.";
             if (feedbackUntil > Time.unscaledTime) return feedback;
             if (tool == Tool.Block) return "Point at the mat to add a block. Select a block to remove it.";
+            if (TableDrawing) return drawing ? "Lift your finger to finish and drive the route."
+                : "Touch inside the gold line with your index finger. Write on the mat, then lift to drive.";
             if (tool == Tool.Draw) return "Hold and draw a route on the mat. Release to drive it.";
             if (together) return "Choose a formation, then point to its center on the mat.";
             if (!Actor.IsTracked) return "Place the selected cube on the mat. Press its button to claim a role.";
@@ -320,38 +346,45 @@ namespace toio.Playground
             wasHeld = setup.Held;
             Vector3 hit = default;
             // A nearby grab takes priority even if the hand happens to point at a button.
-            bool direct = ToioMRSetup.OnHeadset && placement is { SettingCenter: false };
+            bool direct = ToioMRSetup.OnHeadset && !adjustingMenu && placement is { SettingCenter: false };
             if (direct && placement.Grab(setup, out hit))
             {
                 ink.Pointer(setup, hit, true, true, placement);
                 return;
             }
+            Vector3 penHit = default;
+            bool onPaper = TableDrawing && DrawOnTable(out penHit);
             if (!direct && (!setup.HasPointer || !setup.Held)) placement?.Release();
-            bool overMenu = setup.HasPointer && placement?.Dragging != true && panel.Point(ray, down, out hit);
+            bool overMenu = placement?.Dragging != true && !(onPaper && drawing) && panel.Point(setup, down, out hit);
+            if (onPaper && !overMenu)
+            {
+                ink.Pointer(setup, penHit, true, true, null, Board.transform.up, drawing);
+                return;
+            }
             bool onBoard = false;
+            bool measuring = !adjustingMenu && (placement?.SettingCenter == true || corner > 0);
             if (!overMenu && direct)
                 onBoard = placement.Hover(setup, out hit);
-            else if (!overMenu && setup.HasPointer)
+            else if (!overMenu && measuring)
+            {
+                hit = setup.Tip;
+                if (ToioMRSetup.OnHeadset)
+                {
+                    var contact = setup.LeftHand is { down: true } ? setup.LeftHand : setup.RightHand;
+                    down = contact is { down: true };
+                    if (down) hit = contact.Value.tip;
+                }
+                if (down && placement != null)
+                {
+                    placement.SetCenter(hit);
+                    BuildPanel();
+                }
+                else if (down) TouchCorner(hit);
+            }
+            else if (!overMenu && !adjustingMenu && !TableDrawing && setup.HasPointer)
             {
                 var plane = new Plane(Board.transform.up, Board.transform.position);
-                if (placement != null)
-                {
-                    if (placement.SettingCenter)
-                    {
-                        hit = setup.Tip;
-                        if (down)
-                        {
-                            placement.SetCenter(hit);
-                            BuildPanel();
-                        }
-                    }
-                    else onBoard = placement.Point(ray, down, out hit);
-                }
-                else if (setupPage && corner > 0)
-                {
-                    hit = setup.Tip;
-                    if (down) TouchCorner();
-                }
+                if (placement != null) onBoard = placement.Point(ray, down, out hit);
                 else if (setup.IsAligned && plane.Raycast(ray, out float d))
                 {
                     hit = ray.GetPoint(d);
@@ -370,27 +403,112 @@ namespace toio.Playground
                             }
                             if (dragging) destination.position = hit;
                         }
-                        if (setup.Held && drawing && Vector2.Distance(dots, stroke[^1]) > 14)
-                        {
-                            stroke.Add(dots);
-                            ink.Route(stroke.ToArray());
-                        }
+                        if (setup.Held && drawing) AddPoint(dots);
                     }
                 }
             }
             if (up)
             {
-                if (drawing)
-                {
-                    route.points = stroke.ToArray();
-                    RunPathOrCycle();
-                }
+                if (drawing) EndStroke(true);
                 if (dragging && picked) picked.MoveTo(destination.position).Forget();
                 picked = null;
-                drawing = dragging = false;
+                dragging = false;
             }
-            bool show = overMenu || onBoard || (setup.HasPointer && (corner > 0 || placement?.SettingCenter == true));
-            ink.Pointer(setup, hit, show, onBoard, placement);
+            bool show = overMenu || onBoard || (setup.HasPointer && measuring);
+            ink.Pointer(setup, hit, show, onBoard, placement, overMenu ? panel.TouchNormal : default);
+        }
+
+        bool HoverPen(ToioMRSetup.HandContact? hand, ref bool raised, out float height)
+        {
+            height = 0;
+            if (!hand.HasValue)
+            {
+                raised = false;
+                return false;
+            }
+            var tip = hand.Value.tip;
+            height = Board.transform.InverseTransformPoint(tip).y;
+            if (height >= LiftHeight) raised = true;
+            if (height > .06f) return false;
+            if (height < -.015f || !Board.TryGetTarget(tip, out _))
+            {
+                if (height <= TouchHeight) raised = false;
+                return false;
+            }
+            return raised;
+        }
+
+        bool DrawOnTable(out Vector3 hit)
+        {
+            hit = default;
+            if (!drawing)
+            {
+                // A hand resting on the mat when Draw is selected shouldn't start a stroke.
+                bool left = HoverPen(setup.LeftHand, ref leftRaised, out float lh);
+                bool right = HoverPen(setup.RightHand, ref rightRaised, out float rh);
+                if (!left && !right) return false;
+                penLeft = left && (!right || lh < rh);
+            }
+
+            // Follow the same fingertip even if the aiming ray goes away or changes hands.
+            var hand = penLeft ? setup.LeftHand : setup.RightHand;
+            if (!hand.HasValue)
+            {
+                EndStroke(false);
+                return false;
+            }
+            var tip = hand.Value.tip;
+            float height = Board.transform.InverseTransformPoint(tip).y;
+            if (drawing && height >= LiftHeight)
+            {
+                AddPoint(lastContact);
+                EndStroke(true);
+                return false;
+            }
+            if (height < -.02f || !Board.TryGetTarget(tip, out var dots))
+            {
+                EndStroke(false);
+                return false;
+            }
+            if (!drawing && height <= TouchHeight) BeginStroke(dots);
+            if (drawing)
+            {
+                lastContact = dots;
+                pen = Vector2.Lerp(pen, dots, 1 - Mathf.Exp(-40 * Time.unscaledDeltaTime));
+                AddPoint(pen);
+            }
+            hit = Board.MatToWorld(drawing ? pen : dots);
+            return true;
+        }
+
+        void BeginStroke(Vector2 dots)
+        {
+            drawing = true;
+            pen = lastContact = dots;
+            stroke.Clear();
+            AddPoint(dots);
+        }
+
+        void AddPoint(Vector2 dots)
+        {
+            if (stroke.Count > 0 && Vector2.Distance(dots, stroke[^1]) < 2) return;
+            ink.DrawPoint(stroke.Count, dots);
+            stroke.Add(dots);
+        }
+
+        void EndStroke(bool commit)
+        {
+            drawing = leftRaised = rightRaised = false;
+            // A tap or lost hand must not send the cube to a partial route.
+            if (!commit || !stroke.Exists(p => Vector2.Distance(p, stroke[0]) >= 8))
+            {
+                ink.RestoreRoute();
+                return;
+            }
+            // Keep the live ink fine, but don't make the rover stop at every fingertip sample.
+            LineUtility.Simplify(stroke, 2.5f, waypoints);
+            route.points = waypoints.ToArray();
+            RunPathOrCycle();
         }
 
         void Press(Vector3 world, Vector2 dots)
@@ -413,10 +531,7 @@ namespace toio.Playground
             }
             if (tool == Tool.Draw)
             {
-                drawing = true;
-                stroke.Clear();
-                stroke.Add(dots);
-                ink.Route(stroke.ToArray());
+                BeginStroke(dots);
                 return;
             }
             if (together) { group.MoveTo(world); return; }
