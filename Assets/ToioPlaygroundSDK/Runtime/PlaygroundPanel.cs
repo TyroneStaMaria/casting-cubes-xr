@@ -168,7 +168,7 @@ namespace toio.Playground
                 position.text = tracked ? $"{actor.MatPosition.x:0}, {actor.MatPosition.y:0}"
                     : connected ? "Off mat" : "Offline";
                 position.color = tracked ? Color.white : Subtle;
-                int charge = connected ? actor.Cube.battery : -1;
+                int charge = actor ? actor.Battery : -1;
                 battery.text = charge is >= 0 and <= 100 ? $"{charge}%" : "-";
                 battery.color = charge < 0 ? Subtle : charge <= 20 ? Amber : Mint;
             }
@@ -222,7 +222,7 @@ namespace toio.Playground
             if (robots.gameObject.activeSelf) RefreshRobots();
             if (!headset) return;
             var message = notice.transform.parent;
-            bool show = !Visible && !string.IsNullOrEmpty(feedback);
+            bool show = !Visible && board.isActiveAndEnabled && !string.IsNullOrEmpty(feedback);
             message.gameObject.SetActive(show);
             if (!show) return;
             message.SetPositionAndRotation(board.transform.TransformPoint(0, .045f, board.SizeMeters.y * .5f + .04f),
@@ -261,7 +261,7 @@ namespace toio.Playground
                 bool active = accent.a > 0;
                 var background = rect.gameObject.AddComponent<Image>();
                 background.color = active ? accent : Slate;
-                Label(label, rect, 0, 0, w, height, 18, active ? Ink : Color.white, true, true);
+                Label(label, rect, 0, 0, w, height, items.Length == 3 ? 16 : 18, active ? Ink : Color.white, true, true);
                 if (action != null) buttons.Add((background, background.color, action));
                 x += w + 8;
             }
@@ -370,11 +370,15 @@ namespace toio.Playground
             if (!hand.HasValue) return ready = null;
             var tip = hand.Value.tip;
             var surface = shortcut;
-            if (!Near(shortcut, tip, out local, out float front))
+            bool overDock = Near(shortcut, tip, out local, out float front);
+            if (Visible && Near(panel, tip, out var panelPoint, out float panelFront) &&
+                (!overDock || Mathf.Abs(panelFront) < Mathf.Abs(front)))
             {
-                if (!Visible || !Near(panel, tip, out local, out front)) return ready = null;
                 surface = panel;
+                local = panelPoint;
+                front = panelFront;
             }
+            else if (!overDock) return ready = null;
             // Arm on the way in, then require a finger lift before another tap, even across page changes.
             if (ready != surface) ready = null;
             if (front > .02f && !hand.Value.pinching && !hand.Value.fist) ready = surface;
@@ -383,23 +387,35 @@ namespace toio.Playground
             return surface;
         }
 
-        bool Aim(ToioMRSetup setup, RectTransform surface, out Vector2 point)
+        bool Intersect(Ray ray, RectTransform surface, out Vector2 point, out float distance)
         {
             point = default;
             var plane = new Plane(surface.forward, surface.position);
-            if (!setup.HasPointer || !plane.Raycast(setup.Pointer, out float distance)) return false;
-
-            point = surface.InverseTransformPoint(setup.Pointer.GetPoint(distance));
-            if (!Contains(surface, point)) return false;
+            if (!plane.Raycast(ray, out distance)) return false;
+            point = surface.InverseTransformPoint(ray.GetPoint(distance));
             // From behind the window only its grip works. Pulling it turns the window back toward you.
-            if (Vector3.Dot(setup.Pointer.direction, surface.forward) < 0 &&
-                (surface != panel || !GripZone.Contains(point))) return false;
+            if (Vector3.Dot(ray.direction, surface.forward) < 0)
+                return surface == panel && GripZone.Contains(point);
+            return Contains(surface, point);
+        }
+
+        RectTransform Aim(ToioMRSetup setup, out Vector2 point)
+        {
+            var surface = shortcut;
+            bool overDock = Intersect(setup.Pointer, shortcut, out point, out float distance);
+            if (Visible && Intersect(setup.Pointer, panel, out var panelPoint, out float panelDistance) &&
+                (!overDock || panelDistance < distance))
+            {
+                surface = panel;
+                point = panelPoint;
+            }
+            else if (!overDock) return null;
             if (aimSurface == surface && aim is Vector2 previous && pointerLeft == setup.PointerLeft && Vector2.Distance(point, previous) < 75)
                 point = Vector2.Lerp(previous, point, 1 - Mathf.Exp(-28 * Time.unscaledDeltaTime));
             pointerLeft = setup.PointerLeft;
             aim = point;
             aimSurface = surface;
-            return true;
+            return surface;
         }
 
         bool Drag(ToioMRSetup setup, out Vector3 hit)
@@ -479,22 +495,26 @@ namespace toio.Playground
                 bool pinch = click;
                 var left = Touch(setup.LeftHand, ref leftReady, out var leftPoint, out bool leftTap);
                 var right = Touch(setup.RightHand, ref rightReady, out var rightPoint, out bool rightTap);
-                if (left || right)
+                bool leftPinch = left && setup.LeftHand?.down == true;
+                bool rightPinch = right && setup.RightHand?.down == true;
+                // A resting fingertip must not redirect a deliberate pinch from the other hand.
+                if ((left || right) && (!click || leftTap || rightTap || leftPinch || rightPinch))
                 {
-                    pointerLeft = left && !rightTap && !(right && setup.RightHand?.down == true);
+                    pointerLeft = left && !rightTap && !rightPinch;
                     surface = pointerLeft ? left : right;
                     local = pointerLeft ? leftPoint : rightPoint;
                     TouchNormal = -surface.forward;
                     click = pointerLeft ? leftTap : rightTap;
-                    pinch = (pointerLeft ? setup.LeftHand : setup.RightHand)?.down == true;
+                    pinch = pointerLeft ? leftPinch : rightPinch;
                     aim = null;
                 }
-                else if (allowAim && Aim(setup, shortcut, out local)) surface = shortcut;
-                else if (allowAim && Visible && Aim(setup, panel, out local)) surface = panel;
                 else
                 {
-                    CancelInteraction();
-                    return false;
+                    if (!allowAim || !setup.HasPointer || !(surface = Aim(setup, out local)))
+                    {
+                        CancelInteraction();
+                        return false;
+                    }
                 }
                 hit = surface.TransformPoint(local);
                 bool onSurface = Contains(surface, local);

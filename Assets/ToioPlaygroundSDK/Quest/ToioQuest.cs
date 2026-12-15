@@ -32,7 +32,7 @@ namespace toio.Playground
             // BasicHandMaterial's nearly black UV map masks Meta/Lit's base color.
             quest.fistTint = new MaterialPropertyBlock();
             quest.fistTint.SetTexture("_BaseMap", Texture2D.whiteTexture);
-            quest.fistTint.SetColor("_BaseColor", new Color32(83, 180, 151, 255));
+            quest.fistTint.SetColor("_BaseColor", new Color32(35, 75, 65, 255));
             var cameraRig = Instantiate(setup.cameraRigPrefab, root.transform);
             var rig = cameraRig.GetComponent<OVRCameraRig>();
             var manager = cameraRig.GetComponent<OVRManager>();
@@ -84,8 +84,8 @@ namespace toio.Playground
             bool wasFist = contact?.fist == true;
             contact = ReadContact(hand, contact);
             bool fist = contact?.fist == true;
-            if (fist != wasFist)
-                hand.GetComponent<SkinnedMeshRenderer>().SetPropertyBlock(fist ? fistTint : null);
+            if (fist != wasFist && hand.TryGetComponent<SkinnedMeshRenderer>(out var mesh))
+                mesh.SetPropertyBlock(fist ? fistTint : null);
 
             if (!contact.HasValue || !hand.IsPointerPoseValid) return null;
             var pose = hand.PointerPose;
@@ -115,7 +115,7 @@ namespace toio.Playground
             bool wasFist = previous?.fist == true;
             var forward = (knuckle - wrist) / palmLength;
             bool Curled(Vector3 middle, Vector3 distal) =>
-                Vector3.Dot((distal - middle).normalized, forward) < (wasFist ? .25f : -.35f);
+                Vector3.Dot((distal - middle).normalized, forward) < (wasFist ? .1f : -.2f);
             bool indexCurled = Curled(Joint(Bone.XRHand_IndexIntermediate, Bone.Hand_Index2),
                 Joint(Bone.XRHand_IndexDistal, Bone.Hand_Index3));
             int curled = indexCurled ? 1 : 0;
@@ -131,8 +131,8 @@ namespace toio.Playground
                 Vector3.Distance(tip, thumbTip) < (previous?.pinching == true ? .035f : .022f);
             var indexBase = Joint(Bone.XRHand_IndexProximal, Bone.Hand_Index1);
             float reach = Vector3.Dot(tip - indexBase, forward) / palmLength;
-            bool lassoPinch = pinch && (!indexCurled || reach >= (wasFist ? .3f : .12f));
-            bool fist = !lassoPinch && (wasFist ? curled >= 2 : curled >= 3 && reach < .4f);
+            bool lassoPinch = pinch && (!indexCurled || reach >= (wasFist ? .3f : .22f));
+            bool fist = !lassoPinch && (wasFist ? curled >= 2 && reach < .65f : curled >= 3 && reach < .4f);
             bool pinching = !fist && pinch;
             return new ToioMRSetup.HandContact
             {

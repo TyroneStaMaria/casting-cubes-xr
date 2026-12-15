@@ -121,8 +121,10 @@ namespace toio.Playground
             if (ToioMRSetup.OnHeadset && pinStem.gameObject.activeSelf != pin) pinStem.gameObject.SetActive(pin);
             if (pin)
             {
-                outline.transform.SetPositionAndRotation(placement.PinTip, placement.Preview.rotation);
-                bool hover = show && onBoard;
+                outline.transform.SetPositionAndRotation(placement.HoldingPin ? placement.PinTip : placement.Preview.position,
+                    placement.Preview.rotation);
+                pinStem.transform.position = placement.PinTip;
+                bool hover = placement.PinNear(setup.LeftHand) || placement.PinNear(setup.RightHand);
                 var color = placement.HoldingPin ? PlaygroundPanel.Mint : hover ? Color.white : PlaygroundPanel.Amber;
                 pinGrip.widthMultiplier = pinHoop.widthMultiplier = placement.HoldingPin || hover ? .007f : .005f;
                 Tint(pinGrip, color);

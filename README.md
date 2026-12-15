@@ -28,17 +28,24 @@ For a Bluetooth diagnostic, run `adb logcat -s BlePlugin` during a retry. **Scan
 - The first build after changing compiler settings or switching between release and development can take longer. Development builds share more generic code and disable native optimizations, so frame times can differ on the headset.
 - For release or performance measurements, choose **Tools > toio > Quest > Build APK** for `Builds/ToioPlayground.apk`, or uncheck **Development Build** in Build Profiles. Both APKs use `com.tyrone.toioquestxr`.
 
-## Quest settings
+## Robot status and settings
+
+The two buttons in the upper right stay where they first appear in the room. Tap a button or point and pinch to toggle its window. Both buttons stay available during calibration and while either window is open. In the desktop simulator, click the same buttons at the top right.
+
+- The **robot** icon shows each role, its X and Y coordinates in mat dots, and battery percentage. **Off mat** means the cube is connected but has no current position. **Offline** means the role has no connected cube. A dash means the battery level is unknown. The app requests an initial reading from each real cube and uses subsequent battery updates. Simulated cubes report 100%.
+- The **sliders** icon shows or hides calibration or cube settings. After **Use this board**, choose **Slower** or **Faster** to adjust all robots together, including robots already moving. The speed starts at 90 and changes in steps of 10 from 30 to 110. These are motor settings. Each cube respects its own limit, and the app remembers your choice.
+
+### Moving the Quest window
 
 The calibration and cube menus share a window that stays in place as you move around. Point at the thin bar below it, pinch and move your hand, then release. You can also pinch the bar directly. It brightens when you’re in reach and turns mint while you hold it. If you walk behind the window, grab the bar to turn the window toward you.
 
-After **Use this board**, choose **Close** to clear your view and leave block editing. Only the small sliders icon follows your head. Tap it or point and pinch in the upper right to reopen the window. It keeps its position during the session if it’s still nearby and in view. Otherwise it opens within reach again. Brief messages appear at the far edge of the mat.
+Choose **Close** or tap the sliders again to hide the window and leave block editing. The window keeps its position during the session if it’s still nearby and in view. Otherwise it opens within reach again. Brief messages appear at the far edge of the mat.
 
 ## Move the mat
 
 Choose **Move mat** during setup or **Align board → Move mat** after calibration. You can adjust the outline without connected cubes.
 
-1. Use **Bring here** to bring a lost outline back in front of you. To set the height from the table, choose **Touch center** and pinch with your index fingertip at the center of the physical mat. Use **Lower 5 mm** or **Raise 5 mm** for small corrections.
+1. Choose **Center pin**. Pinch the gold handle when it turns white, carry the pin until its tip rests at the physical mat center, then open your fingers. The tip sets both position and height while your hand stays above the table. **Cancel pin** keeps your previous position. Use **Lower 5 mm** or **Raise 5 mm** for small corrections, or **Bring here** to recover a lost outline.
 2. Reach for a gold handle floating about 15 cm above a corner. Its stem points to the exact corner on the table. When the handle turns white, pinch and slide it to move the mat. It turns mint while held. You can also pinch inside the outline within 8 cm of the surface.
 3. Keep one handle pinched and pinch the opposite handle with the other hand. Move and turn your hands together to align the mat. Release either pinch to finish. Height and size stay fixed. The arrow marks the top edge.
 4. For a fixed pivot, pinch within 8 cm of the mat and drag a cube’s colored ring onto its base. Reach higher to grab the gold handles. The first corner holds still while you reach for the opposite one. Turn the mat around the white ring to line up a second cube or another measured position. Drag empty space inside the mat to reset the pivot.
@@ -48,10 +55,10 @@ In desktop Play Mode, left-drag inside the mat to move it or drag a corner to ro
 
 ## Select and move cubes on Quest
 
-Start with either hand open within 12 cm of the mat. A white cursor shows when you’re in reach.
+Start with either hand open. A white cursor appears when your fingertip is within 12 cm of the mat.
 
 1. Pinch and trace a loop around one or more cubes. The line turns mint when it forms a loop, and rings preview which cubes it encloses. Release to select them. Each selected ring takes its cube’s color.
-2. Make a fist and drag to preview the move. Each target moves by the same distance, keeping the spacing between cubes. Open your hand to send the displayed targets. The cubes stay selected for another drag.
+2. Make a fist with your palm up to 18 cm above the mat and drag to preview the move. Your hand takes on a subtle teal tint when the fist is recognized. Each target moves by the same distance, keeping the spacing between cubes. Open your hand to send the displayed targets. The cubes stay selected for another drag.
 3. If a target turns red, bring it back inside the usable area before opening your hand. Releasing with any red target or losing hand tracking cancels the whole move. Open your hand and try again.
 
 Trace a new loop to replace the selection, or use **Select all** and **Deselect** on the menu.

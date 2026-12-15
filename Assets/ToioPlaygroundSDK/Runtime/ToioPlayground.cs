@@ -61,7 +61,15 @@ namespace toio.Playground
             if (!Playing) editingBlocks = false;
             if (!Playing || editingBlocks) gesture.Cancel();
             panel.Reset();
-            if (placement != null)
+            if (placement is { SettingCenter: true })
+            {
+                panel.Section("01     PICK UP THE PIN");
+                panel.Note("Reach for the gold handle in front of you. Pinch when it turns white.");
+                panel.Section("02     PLACE THE TIP");
+                panel.Note("Move the tip to the center of your mat. Release to set the position and height.");
+                panel.Row(("Cancel pin", ToggleCenter, default));
+            }
+            else if (placement != null)
             {
                 panel.Section("01     MOVE THE MAT");
                 panel.Note(ToioMRSetup.OnHeadset
@@ -69,11 +77,7 @@ namespace toio.Playground
                     : "Drag inside to move. Drag a gold corner to rotate. The arrow marks the top edge.");
                 if (ToioMRSetup.OnHeadset)
                 {
-                    panel.Row((placement.SettingCenter ? "Cancel pin" : "Center pin", () =>
-                    {
-                        placement.ToggleCenter(setup.ViewCamera.transform);
-                        BuildPanel();
-                    }, placement.SettingCenter ? Amber : default),
+                    panel.Row(("Center pin", ToggleCenter, default),
                         ("Bring here", () => { placement.BringHere(setup.ViewCamera.transform); BuildPanel(); }, default));
                     panel.Row(("Lower 5 mm", () => { placement.AdjustHeight(-.005f); BuildPanel(); }, default),
                               ("Raise 5 mm", () => { placement.AdjustHeight(.005f); BuildPanel(); }, default));
@@ -135,6 +139,12 @@ namespace toio.Playground
             manager.DriveSpeed += step;
             if (manager.DriveSpeed != before) BuildPanel();
             else Notify(step < 0 ? "Already at minimum speed." : "Already at maximum speed.");
+        }
+
+        void ToggleCenter()
+        {
+            placement.ToggleCenter(setup.ViewCamera.transform);
+            BuildPanel();
         }
 
         void Connect()

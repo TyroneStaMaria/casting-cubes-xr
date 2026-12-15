@@ -32,6 +32,7 @@ namespace toio.Playground
         {
             Lasso.Clear();
             Dragging = leftReady = rightReady = false;
+            openSince = -1f;
             Offset = Vector2.zero;
         }
 
@@ -60,14 +61,14 @@ namespace toio.Playground
             if (!ready) return false;
             ready = false;
             var h = hand.Value;
-            return NearMat(h.fist ? h.palm : h.tip);
+            return h.fist ? NearMat(h.palm, .18f) : NearMat(h.tip);
         }
 
-        public bool NearMat(Vector3 point)
+        public bool NearMat(Vector3 point, float maxHeight = .12f)
         {
             var local = board.transform.InverseTransformPoint(point);
             var half = board.SizeMeters * .5f;
-            return local.y >= -.025f && local.y <= .12f &&
+            return local.y >= -.025f && local.y <= maxHeight &&
                    Mathf.Abs(local.x) <= half.x + .025f && Mathf.Abs(local.z) <= half.y + .025f;
         }
 
@@ -122,7 +123,7 @@ namespace toio.Playground
                 }
             }
             // A brief pinch can precede a fist, but curling mid-loop must not drag the old selection.
-            if (hand.fist && (Lasso.Count > 3 || HasLoop()))
+            if (hand.fist && StartedLasso())
             {
                 hit = board.MatToWorld(Lasso[^1]);
                 return true;
@@ -154,6 +155,14 @@ namespace toio.Playground
                 if (Selected.Count == 0) notify("No cubes inside. Try a wider loop.");
             }
             else Cancel();
+        }
+
+        bool StartedLasso()
+        {
+            // Closing the hand can produce many pinch samples over just a few millimeters.
+            foreach (var point in Lasso)
+                if (Vector2.Distance(point, Lasso[0]) >= 24) return true;
+            return HasLoop();
         }
 
         public bool HasLoop()

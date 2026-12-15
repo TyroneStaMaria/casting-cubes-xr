@@ -32,8 +32,20 @@ namespace toio.Playground
 
         const string Listener = nameof(ToioActor);
         ToioMovement movement;
+        int? initialBattery;
         bool replaying;
         internal bool HasPosition { get; private set; }
+
+        internal int Battery
+        {
+            get
+            {
+                if (!IsConnected) return -1;
+                // Once a notification changes the SDK's initial 100, follow it even back to 100.
+                if (Cube.battery != 100) initialBattery = null;
+                return initialBattery ?? Cube.battery;
+            }
+        }
 
         internal bool CanMove => !replaying && isActiveAndEnabled && IsTracked && IsConnected
             && manager && manager.isActiveAndEnabled && manager.board;
@@ -56,11 +68,29 @@ namespace toio.Playground
             Cube.standardIdCallback.AddListener(Listener, OnLost);
             Cube.buttonCallback.AddListener(Listener, OnButton);
             Cube.collisionCallback.AddListener(Listener, OnCollisionDetected);
+            ReadInitialBattery(navigator);
             // A stationary cube can report its position before the user assigns its role.
             HasPosition = Cube.isGrounded && manager.board.Rect.Contains(new Vector2Int(Cube.x, Cube.y));
             if (!replaying) ApplyPose(Cube.pos, Cube.angle, HasPosition, Cube.isPressed);
             SetColor(color);
             onConnected.Invoke();
+        }
+
+        void ReadInitialBattery(CubeNavigator navigator)
+        {
+            initialBattery = null;
+            if (Cube is not CubeReal real || real.battery != 100) return;
+
+            // CubeReal defaults to 100 before the first BLE notification. Read once at assignment.
+            initialBattery = -1;
+            if (real.characteristicTable == null ||
+                !real.characteristicTable.TryGetValue(CubeReal.CHARACTERISTIC_BATTERY, out var battery)) return;
+            battery.ReadValue((_, data) =>
+            {
+                if (Navigator == navigator && real.isConnected && initialBattery.HasValue &&
+                    data is { Length: 1 } && data[0] <= 100)
+                    initialBattery = data[0];
+            });
         }
 
         internal void Unbind()

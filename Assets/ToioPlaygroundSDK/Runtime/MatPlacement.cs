@@ -10,7 +10,7 @@ namespace toio.Playground
         const float GrabReach = .08f;
         public const float HandleHeight = .145f;
         const float HandleReach = .105f;
-        const float PinReach = .065f;
+        const float PinReach = .085f;
         const float PinchMargin = .035f;
 
         struct PinchWindow
@@ -28,6 +28,7 @@ namespace toio.Playground
         Vector3 grab, initialDiagonal, translation, pinOrigin;
         bool grabbedLeft;
         float turnAngle;
+        float pinOpenSince;
 
         public Pose Preview { get; private set; }
         public bool Dragging { get; private set; }
@@ -101,6 +102,7 @@ namespace toio.Playground
                            (right && setup.RightHand is { pinching: false });
 
                 grab = (grabbedLeft ? setup.LeftHand : setup.RightHand).Value.point;
+                pinOpenSince = -1f;
                 HoldingPin = true;
                 return true;
             }
@@ -112,10 +114,12 @@ namespace toio.Playground
             }
             if (hand.pinching)
             {
+                pinOpenSince = -1f;
                 PinTip = pinOrigin + (hand.point - grab);
-                hit = PinGrip;
-                return true;
             }
+            else if (pinOpenSince < 0) pinOpenSince = Time.unscaledTime;
+            hit = PinGrip;
+            if (hand.pinching || Time.unscaledTime - pinOpenSince < .05f) return true;
 
             // Opening the fingers shifts their midpoint. Drop at the last displayed tip.
             hit = PinTip;
