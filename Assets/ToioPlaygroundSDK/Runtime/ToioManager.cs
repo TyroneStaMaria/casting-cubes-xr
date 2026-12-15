@@ -15,7 +15,7 @@ namespace toio.Playground
         public const int MaxSpeed = 115;
         public const int SpeedStep = 10;
         const string DriveSpeedKey = "toio.playground.driveSpeed";
-        int driveSpeed = 90;
+        int driveSpeed = MaxSpeed;
 
         /// <summary>Shared navigation speed in toio motor units, capped per cube on each tick.</summary>
         public int DriveSpeed
