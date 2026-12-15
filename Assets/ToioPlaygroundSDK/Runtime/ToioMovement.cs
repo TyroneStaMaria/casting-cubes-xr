@@ -90,7 +90,7 @@ namespace toio.Playground
 
             var move = command == Command.Rotate
                 ? actor.Handle.Rotate2Deg(heading)
-                : actor.Navigator.Navi2Target(Target);
+                : actor.Navigator.Navi2Target(Target, maxSpd: Mathf.Min(actor.manager.DriveSpeed, actor.Cube.maxSpd));
             move.Exec();
             if (!move.reached || command == Command.Follow) return;
 

@@ -11,6 +11,26 @@ namespace toio.Playground
 {
     public sealed class ToioManager : MonoBehaviour
     {
+        public const int MinSpeed = 30;
+        public const int MaxSpeed = 110;
+        public const int SpeedStep = 10;
+        const string DriveSpeedKey = "toio.playground.driveSpeed";
+        int driveSpeed = 90;
+
+        /// <summary>Shared navigation speed in toio motor units, capped per cube on each tick.</summary>
+        public int DriveSpeed
+        {
+            get => driveSpeed;
+            set
+            {
+                int speed = Mathf.Clamp(value, MinSpeed, MaxSpeed);
+                if (driveSpeed == speed) return;
+                driveSpeed = speed;
+                PlayerPrefs.SetInt(DriveSpeedKey, speed);
+                PlayerPrefs.Save();
+            }
+        }
+
         public ToioBoard board;
         public ToioActor[] actors = Array.Empty<ToioActor>();
         public ConnectType connectType = ConnectType.Auto;
@@ -33,6 +53,7 @@ namespace toio.Playground
 
         void Awake()
         {
+            driveSpeed = Mathf.Clamp(PlayerPrefs.GetInt(DriveSpeedKey, driveSpeed), MinSpeed, MaxSpeed);
             SetSimulationActive();
             foreach (var actor in actors)
                 if (actor) actor.manager = this;
