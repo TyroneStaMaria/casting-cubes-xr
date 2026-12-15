@@ -11,6 +11,7 @@ namespace toio.Playground
         readonly LineRenderer beam, cursor, outline, lasso;
         readonly LineRenderer[] corners = new LineRenderer[4];
         readonly LineRenderer[] stems = new LineRenderer[4], hoops = new LineRenderer[4];
+        readonly LineRenderer pinGrip, pinHoop, pinStem;
         readonly MaterialPropertyBlock colors = new();
         readonly Transform handles, pivot;
         readonly List<(ToioActor actor, LineRenderer ring, LineRenderer guide,
@@ -54,6 +55,21 @@ namespace toio.Playground
                 stems[i].SetPosition(1, center - Vector3.up * MatPlacement.CornerRadius);
             }
             pivot = Ring(handles, "Rotation center", .008f, .0025f, Color.white).transform;
+            if (ToioMRSetup.OnHeadset)
+            {
+                const float radius = .035f;
+                pinStem = Line(outline.transform, "Center pin", .004f, PlaygroundPanel.Amber);
+                pinStem.positionCount = 2;
+                pinStem.SetPosition(0, Vector3.zero);
+                pinStem.SetPosition(1, Vector3.up * (MatPlacement.HandleHeight - radius));
+                pinGrip = Ring(pinStem.transform, "Pin grip", radius, .005f, PlaygroundPanel.Amber);
+                pinGrip.transform.localPosition = Vector3.up * MatPlacement.HandleHeight;
+                pinHoop = Ring(pinGrip.transform, "Grip", radius, .005f, PlaygroundPanel.Amber);
+                pinHoop.transform.localRotation = Quaternion.Euler(90, 0, 0);
+                Ring(pinStem.transform, "Pin point", .003f, .004f, Color.white);
+                Ring(pinStem.transform, "Pin shadow", .018f, .002f, PlaygroundPanel.Mint);
+                pinStem.gameObject.SetActive(false);
+            }
             var arrow = Line(handles, "Top edge", .003f, PlaygroundPanel.Mint);
             arrow.positionCount = 3;
             arrow.SetPositions(new[] {
@@ -97,10 +113,23 @@ namespace toio.Playground
         {
             outline.enabled = setup.IsAligned || placement != null;
             bool moving = ToioMRSetup.OnHeadset && placement is { Dragging: true };
+            bool pin = ToioMRSetup.OnHeadset && placement is { SettingCenter: true };
             outline.widthMultiplier = moving ? .004f : .002f;
             Tint(outline, moving ? Color.white : PlaygroundPanel.Mint);
-            if (handles.gameObject.activeSelf != (placement != null)) handles.gameObject.SetActive(placement != null);
-            if (placement != null)
+            bool showHandles = placement != null && !pin;
+            if (handles.gameObject.activeSelf != showHandles) handles.gameObject.SetActive(showHandles);
+            if (ToioMRSetup.OnHeadset && pinStem.gameObject.activeSelf != pin) pinStem.gameObject.SetActive(pin);
+            if (pin)
+            {
+                outline.transform.SetPositionAndRotation(placement.PinTip, placement.Preview.rotation);
+                bool hover = show && onBoard;
+                var color = placement.HoldingPin ? PlaygroundPanel.Mint : hover ? Color.white : PlaygroundPanel.Amber;
+                pinGrip.widthMultiplier = pinHoop.widthMultiplier = placement.HoldingPin || hover ? .007f : .005f;
+                Tint(pinGrip, color);
+                Tint(pinHoop, color);
+                Tint(pinStem, color);
+            }
+            else if (placement != null)
             {
                 outline.transform.SetPositionAndRotation(placement.Preview.position, placement.Preview.rotation);
                 pivot.localPosition = placement.Pivot + Vector3.up * .003f;
@@ -130,8 +159,8 @@ namespace toio.Playground
             else if (setup.IsAligned)
                 outline.transform.SetPositionAndRotation(board.transform.position, board.transform.rotation);
             bool touching = touchNormal != Vector3.zero;
-            cursor.enabled = show;
-            if (show)
+            cursor.enabled = show && !(pin && onBoard);
+            if (cursor.enabled)
             {
                 // Follow the displayed handle even while the level preview is smoothing.
                 int corner = ToioMRSetup.OnHeadset && onBoard && placement != null

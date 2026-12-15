@@ -10,6 +10,7 @@ namespace toio.Playground
         const float GrabReach = .08f;
         public const float HandleHeight = .145f;
         const float HandleReach = .105f;
+        const float PinReach = .065f;
         const float PinchMargin = .035f;
 
         struct PinchWindow
@@ -24,7 +25,7 @@ namespace toio.Playground
         readonly ToioBoard board;
         readonly ToioActor[] actors;
         Pose start;
-        Vector3 grab, initialDiagonal, translation;
+        Vector3 grab, initialDiagonal, translation, pinOrigin;
         bool grabbedLeft;
         float turnAngle;
 
@@ -36,7 +37,10 @@ namespace toio.Playground
         public bool IsHovered(int corner) => corner == HoveredCorner || corner == secondHover;
         public int OppositeCorner => (HeldCorner + 2) % 4;
         public bool Turning { get; private set; }
-        public bool SettingCenter { get; set; }
+        public bool SettingCenter { get; private set; }
+        public bool HoldingPin { get; private set; }
+        public Vector3 PinTip { get; private set; }
+        Vector3 PinGrip => PinTip + Vector3.up * HandleHeight;
         public Vector3 Pivot { get; private set; }
         public bool CubePinned { get; private set; }
 
@@ -59,21 +63,71 @@ namespace toio.Playground
 
         public void BringHere(Transform eye)
         {
+            Release();
             var rotation = LevelRotation(eye);
             Preview = new Pose(eye.position + rotation * new Vector3(0, -.42f, .48f), rotation);
             SettingCenter = CubePinned = false;
             Pivot = Vector3.zero;
         }
 
-        public void SetCenter(Vector3 point)
+        public void ToggleCenter(Transform eye)
         {
-            Preview = new Pose(point, Preview.rotation);
-            SettingCenter = CubePinned = false;
+            Release();
+            SettingCenter = !SettingCenter;
+            if (!SettingCenter) return;
+
+            // Stage the grip within reach even when the last alignment is across the room.
+            var grip = eye.position + LevelRotation(eye) * new Vector3(0, -.18f, .42f);
+            PinTip = pinOrigin = grip - Vector3.up * HandleHeight;
+        }
+
+        public bool PinNear(ToioMRSetup.HandContact? hand) =>
+            SettingCenter && hand is { fist: false } contact &&
+            Vector3.Distance(contact.point, PinGrip) <= PinReach;
+
+        public bool UpdatePin(ToioMRSetup setup, out Vector3 hit)
+        {
+            hit = default;
+            if (!SettingCenter) return false;
+            if (!HoldingPin)
+            {
+                hit = PinGrip;
+                bool left = PinNear(setup.LeftHand);
+                bool right = PinNear(setup.RightHand);
+                grabbedLeft = left && setup.LeftHand is { down: true };
+                bool grabbedRight = right && setup.RightHand is { down: true };
+                if (!grabbedLeft && !grabbedRight)
+                    return (left && setup.LeftHand is { pinching: false }) ||
+                           (right && setup.RightHand is { pinching: false });
+
+                grab = (grabbedLeft ? setup.LeftHand : setup.RightHand).Value.point;
+                HoldingPin = true;
+                return true;
+            }
+
+            if ((grabbedLeft ? setup.LeftHand : setup.RightHand) is not { fist: false } hand)
+            {
+                Release();
+                return false;
+            }
+            if (hand.pinching)
+            {
+                PinTip = pinOrigin + (hand.point - grab);
+                hit = PinGrip;
+                return true;
+            }
+
+            // Opening the fingers shifts their midpoint. Drop at the last displayed tip.
+            hit = PinTip;
+            Preview = new Pose(PinTip, Preview.rotation);
+            HoldingPin = SettingCenter = CubePinned = false;
             Pivot = Vector3.zero;
+            return true;
         }
 
         public void AdjustHeight(float meters)
         {
+            Release();
             SettingCenter = false;
             Preview = new Pose(Preview.position + Vector3.up * meters, Preview.rotation);
         }
@@ -89,6 +143,8 @@ namespace toio.Playground
 
         public void Release()
         {
+            if (HoldingPin) PinTip = pinOrigin;
+            HoldingPin = false;
             leftWindow = rightWindow = default;
             Dragging = Turning = false;
             HeldCorner = HoveredCorner = secondHover = -1;
@@ -127,8 +183,9 @@ namespace toio.Playground
         public bool Grab(ToioMRSetup setup, out Vector3 hit)
         {
             hit = default;
+            if (SettingCenter) return false;
             HoveredCorner = secondHover = -1;
-            // Menu interaction and center measurement can skip Grab entirely.
+            // Menu interaction and pin placement can skip Grab entirely.
             if (lastGrabFrame != Time.frameCount - 1) leftWindow = rightWindow = default;
             lastGrabFrame = Time.frameCount;
             bool left = TryPinch(setup.LeftHand, ref leftWindow, out int leftCorner);
@@ -245,6 +302,7 @@ namespace toio.Playground
         public bool Hover(ToioMRSetup setup, out Vector3 hit)
         {
             hit = default;
+            if (SettingCenter) return false;
             HoveredCorner = secondHover = -1;
             bool found = false;
             if (setup.LeftHand is { pinching: false, fist: false } left && CanGrab(left.point, out int leftCorner))
