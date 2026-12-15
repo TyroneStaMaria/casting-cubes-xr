@@ -136,7 +136,9 @@ namespace toio.Playground
         void ChangeSpeed(int step)
         {
             int before = manager.DriveSpeed;
-            manager.DriveSpeed += step;
+            // The last step is 110 to 115. Slower should return to 110.
+            int remainder = before % ToioManager.SpeedStep;
+            manager.DriveSpeed += step < 0 && remainder != 0 ? -remainder : step;
             if (manager.DriveSpeed != before) BuildPanel();
             else Notify(step < 0 ? "Already at minimum speed." : "Already at maximum speed.");
         }

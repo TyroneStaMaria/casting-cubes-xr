@@ -33,7 +33,7 @@ For a Bluetooth diagnostic, run `adb logcat -s BlePlugin` during a retry. **Scan
 The two buttons in the upper right stay where they first appear in the room. Tap a button or point and pinch to toggle its window. Both buttons stay available during calibration and while either window is open. In the desktop simulator, click the same buttons at the top right.
 
 - The **robot** icon shows each role, its X and Y coordinates in mat dots, and battery percentage. **Off mat** means the cube is connected but has no current position. **Offline** means the role has no connected cube. A dash means the battery level is unknown. The app requests an initial reading from each real cube and uses subsequent battery updates. Simulated cubes report 100%.
-- The **sliders** icon shows or hides calibration or cube settings. After **Use this board**, choose **Slower** or **Faster** to adjust all robots together, including robots already moving. The speed starts at 90 and changes in steps of 10 from 30 to 110. These are motor settings. Each cube respects its own limit, and the app remembers your choice.
+- The **sliders** icon shows or hides calibration or cube settings. After **Use this board**, choose **Slower** or **Faster** to adjust all robots together, including robots already moving. Speed starts at 90 and changes in steps of 10 from 30 to 110, with a final step to [toio’s maximum effective motor setting of 115](https://toio.github.io/toio-spec/en/docs/ble_motor/). Each cube respects its own limit, and the app remembers your choice.
 
 ### Moving the Quest window
 

@@ -12,7 +12,7 @@ namespace toio.Playground
     public sealed class ToioManager : MonoBehaviour
     {
         public const int MinSpeed = 30;
-        public const int MaxSpeed = 110;
+        public const int MaxSpeed = 115;
         public const int SpeedStep = 10;
         const string DriveSpeedKey = "toio.playground.driveSpeed";
         int driveSpeed = 90;
