@@ -92,7 +92,7 @@ namespace toio.Playground
                 if (ToioMRSetup.OnHeadset)
                 {
                     panel.Row(("Scan board QR", () => { corner = 0; setup.ScanQr?.Invoke(); }, default));
-                    panel.Section("02     LOCAL ANCHOR");
+                    panel.Section("02     SAVED POSITION");
                     panel.Row(("Load", () => { corner = 0; setup.LoadAnchor?.Invoke(); }, default),
                               ("Save", () => setup.SaveAnchor?.Invoke(), default));
                     panel.Row(("Forget saved position", () => setup.ClearAnchor?.Invoke(), default));
@@ -214,7 +214,11 @@ namespace toio.Playground
                 corner = 2;
                 return;
             }
-            if (Vector3.Distance(topLeft, tip) < Board.SizeMeters.x * .5f) return;
+            if (Vector3.ProjectOnPlane(tip - topLeft, Vector3.up).magnitude < Board.SizeMeters.x * .5f)
+            {
+                Notify("Too close together. Try the top right corner again.");
+                return;
+            }
             setup.Align(topLeft, tip);
             setup.Status = "Check the outline at all four corners.";
             corner = 0;
@@ -248,19 +252,20 @@ namespace toio.Playground
                 nextStatus = Time.unscaledTime + .1f;
                 string status = recorder.IsReplaying ? "Playback   /   motors disconnected" : manager.Status;
                 if (recorder.IsRecording) status = "Recording   /   " + status;
-                panel.SetText(status, Hint());
+                panel.SetText(status, Hint(), feedbackUntil > Time.unscaledTime ? feedback : null);
             }
         }
 
         string Hint()
         {
-            if (panel.Dragging) return "Release to keep the menu here.";
             if (placement != null)
             {
                 if (placement.SettingCenter) return "Touch the mat center with your index fingertip, then pinch.";
                 if (ToioMRSetup.OnHeadset && placement.HeldCorner >= 0)
                 {
-                    if (!placement.Turning) return "Slide to move. Pinch the opposite ring with your other hand to turn.";
+                    if (!placement.Turning) return placement.CubePinned
+                        ? "Pivot pinned. Pinch the opposite ring with your other hand to turn."
+                        : "Slide to move. Pinch the opposite ring with your other hand to turn.";
                     return placement.CubePinned ? "Turn around the white ring. Release either pinch to finish."
                         : "Move or turn both hands. Release either pinch to finish.";
                 }
@@ -273,6 +278,7 @@ namespace toio.Playground
             {
                 if (corner > 0)
                 {
+                    if (corner == 2 && feedbackUntil > Time.unscaledTime) return feedback;
                     string side = corner == 1 ? "left" : "right";
                     return ToioMRSetup.OnHeadset ? $"Touch the top {side} corner with your index fingertip, then pinch."
                         : $"Click the top {side} corner of the mat.";
@@ -300,29 +306,49 @@ namespace toio.Playground
             bool headset = ToioMRSetup.OnHeadset;
             Vector3 hit = default;
             if (!headset && !setup.Held) placement?.Release();
-            if (!gesture.Active && placement?.Dragging != true && panel.Point(setup, setup.Pressed, out hit))
+            bool measuring = corner > 0 || placement is { SettingCenter: true };
+            bool overMenu = !gesture.Active && placement?.Dragging != true && panel.Point(setup, out hit);
+            bool usingMenu = overMenu && panel.Engaged;
+            // An idle aiming ray can cross the menu while the other hand works on the mat.
+            if (headset && !usingMenu)
             {
-                gesture.Cancel();
+                if (placement is { SettingCenter: false } && placement.Grab(setup, out var grab))
+                {
+                    if (overMenu) panel.CancelInteraction();
+                    ink.Pointer(setup, grab, true, true, placement, active: true);
+                    return;
+                }
+                if (Playing && !editingBlocks && gesture.Update(setup, out var point))
+                {
+                    if (overMenu) panel.CancelInteraction();
+                    ink.Pointer(setup, point, gesture.Active, true, null, Board.transform.up, gesture.Active);
+                    return;
+                }
+            }
+            bool pinch = setup.LeftHand?.down == true || setup.RightHand?.down == true;
+            if (measuring && !usingMenu && (!overMenu || pinch))
+            {
+                Measure();
+                return;
+            }
+            if (overMenu)
+            {
+                if (panel.Engaged) gesture.Cancel();
                 if (!panel.Visible && editingBlocks)
                 {
                     editingBlocks = false;
                     BuildPanel();
                 }
-                ink.Pointer(setup, hit, true, false, placement, panel.TouchNormal, setup.Held || panel.Dragging);
+                ink.Pointer(setup, hit, true, false, placement, panel.TouchNormal, panel.Engaged);
                 return;
             }
 
-            if (corner > 0 || placement is { SettingCenter: true })
-            {
-                Measure();
-                return;
-            }
             if (placement != null)
             {
                 bool overMat = headset
-                    ? placement.Grab(setup, out hit) || placement.Hover(setup, out hit)
+                    ? placement.Hover(setup, out hit)
                     : setup.HasPointer && placement.Point(setup.Pointer, setup.Pressed, out hit);
-                ink.Pointer(setup, hit, overMat, true, placement, active: placement.Dragging);
+                ink.Pointer(setup, hit, overMat, overMat, placement, active: placement.Dragging);
                 return;
             }
 
@@ -330,9 +356,8 @@ namespace toio.Playground
             {
                 if (headset)
                 {
-                    bool engaged = gesture.Update(setup, out hit);
-                    bool visible = engaged ? gesture.Active : gesture.Hover(setup, out hit);
-                    ink.Pointer(setup, hit, visible, true, null, visible ? Board.transform.up : default, gesture.Active);
+                    bool visible = gesture.Hover(setup, out hit);
+                    ink.Pointer(setup, hit, visible, true, null, visible ? Board.transform.up : default);
                     return;
                 }
                 if (!setup.HasPointer) gesture.Cancel();

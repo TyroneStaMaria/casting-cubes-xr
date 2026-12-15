@@ -30,9 +30,9 @@ For a Bluetooth diagnostic, run `adb logcat -s BlePlugin` during a retry. **Scan
 
 ## Quest settings
 
-Both the calibration and cube menus follow your head. Point at the bar along the bottom of the menu, pinch and hold, then move the pointer. Release when the window is where you want it. Both menus share that position, and the headset remembers it.
+Both the calibration and cube menus follow your head. Point at the bar along the bottom of the menu, pinch and hold, then move the pointer. You can also pinch the bar directly. Release when the window is where you want it. Both menus share that position, and the headset remembers it.
 
-After **Use this board**, choose **Close** to clear your view. Tap or point and pinch **Settings** in the upper right to reopen the menu. Closing the menu also ends block editing so you can use the lasso.
+After **Use this board**, choose **Close** to clear your view. Tap or point and pinch **Settings** in the upper right to reopen the menu. If a move is canceled, a brief message appears below **Settings**. Closing the menu also ends block editing so you can use the lasso.
 
 ## Move the mat
 
@@ -41,7 +41,7 @@ Choose **Move mat** during setup or **Align board → Move mat** after calibrati
 1. Use **Bring here** to bring a lost outline back in front of you. To set the height from the table, choose **Touch center** and pinch with your index fingertip at the center of the physical mat. Use **Lower 5 mm** or **Raise 5 mm** for small corrections.
 2. Hover up to 30 cm above a gold corner. When the ring turns white, pinch and slide it to move the mat. You can also pinch anywhere inside the outline within 8 cm of the surface. The outline thickens while you hold it.
 3. Keep one corner pinched and pinch the opposite ring with the other hand. Move and turn your hands together to align the mat. Release either pinch to finish. Height and size stay fixed. The arrow marks the top edge.
-4. For a fixed pivot, drag a cube’s colored ring onto its base. Turn the mat around the white ring to line up a second cube or another measured position. Drag empty space inside the mat to reset the pivot.
+4. For a fixed pivot, drag a cube’s colored ring onto its base. The first corner now holds still while you reach for the opposite one. Turn the mat around the white ring to line up a second cube or another measured position. Drag empty space inside the mat to reset the pivot.
 5. **Apply** keeps the preview and **Cancel** discards it. Choose **Save** to remember the alignment on this headset, then **Use this board** to start.
 
 In desktop Play Mode, left-drag inside the mat to move it or drag a corner to rotate it.

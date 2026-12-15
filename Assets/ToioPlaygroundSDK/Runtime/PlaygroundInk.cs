@@ -144,7 +144,7 @@ namespace toio.Playground
 
         public void Destination(CubeGesture gesture, bool aligned)
         {
-            int count = aligned && gesture != null ? gesture.Lasso.Count : 0;
+            int count = aligned ? gesture.Lasso.Count : 0;
             bool valid = count > 0 && gesture.HasLoop();
             if (count > 0) Tint(lasso, valid ? PlaygroundPanel.Mint : PlaygroundPanel.Amber);
             int previous = lasso.positionCount;
@@ -158,7 +158,7 @@ namespace toio.Playground
             foreach (var (rover, ring, _, target, drag) in selections)
             {
                 Vector2 start = default;
-                bool selected = aligned && gesture != null && gesture.Selected.TryGetValue(rover, out start);
+                bool selected = aligned && gesture.Selected.TryGetValue(rover, out start);
                 bool candidate = valid && rover.CanMove && gesture.Inside(rover.MatPosition);
                 ring.enabled = rover.IsTracked && (valid ? candidate : selected);
                 if (ring.enabled) Tint(ring, candidate ? PlaygroundPanel.Mint : rover.color);

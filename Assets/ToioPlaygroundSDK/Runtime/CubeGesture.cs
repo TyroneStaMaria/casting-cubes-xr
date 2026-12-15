@@ -109,6 +109,12 @@ namespace toio.Playground
             }
 
             var hand = contact.Value;
+            if (Dragging && hand.pinching)
+            {
+                // Keep the preview while the fingers uncurl. Only an open hand sends it.
+                hit = board.MatToWorld(anchor + Offset);
+                return true;
+            }
             // A brief pinch can precede a fist, but curling mid-loop must not drag the old selection.
             if (hand.fist && (Lasso.Count > 3 || HasLoop()))
             {
@@ -136,7 +142,11 @@ namespace toio.Playground
             {
                 if (Lasso.Count == 0 || Vector2.Distance(dots, Lasso[^1]) >= 2) Lasso.Add(dots);
             }
-            else if (HasLoop()) Select(actor => Inside(actor.MatPosition));
+            else if (HasLoop())
+            {
+                Select(actor => Inside(actor.MatPosition));
+                if (Selected.Count == 0) notify("No cubes inside. Try a wider loop.");
+            }
             else Cancel();
         }
 

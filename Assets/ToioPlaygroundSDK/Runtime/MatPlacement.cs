@@ -107,7 +107,7 @@ namespace toio.Playground
                 if (HeldCorner >= 0 && other is { } second && CanGrab(second.point, out int corner)
                     && corner == OppositeCorner)
                 {
-                    if (!second.pinching) HoveredCorner = corner;
+                    if (!second.pinching && !second.fist) HoveredCorner = corner;
                     if (second.down)
                     {
                         // Rebase at the displayed pose, including any lag from smoothing.
@@ -122,6 +122,8 @@ namespace toio.Playground
                     }
                 }
 
+                // Reaching for the opposite corner must not slide a pinned cube out of alignment.
+                if (CubePinned && HeldCorner >= 0) return true;
                 var target = start.position + (hit - grab);
                 if (Vector3.Distance(target, Preview.position) > .001f)
                 {
@@ -188,13 +190,13 @@ namespace toio.Playground
             hit = default;
             HoveredCorner = -1;
             bool found = false;
-            if (setup.LeftHand is { pinching: false } left && CanGrab(left.point, out int leftCorner))
+            if (setup.LeftHand is { pinching: false, fist: false } left && CanGrab(left.point, out int leftCorner))
             {
                 hit = Project(left.point);
                 HoveredCorner = leftCorner;
                 found = true;
             }
-            if (HoveredCorner < 0 && setup.RightHand is { pinching: false } right && CanGrab(right.point, out int rightCorner))
+            if (HoveredCorner < 0 && setup.RightHand is { pinching: false, fist: false } right && CanGrab(right.point, out int rightCorner))
             {
                 hit = Project(right.point);
                 HoveredCorner = rightCorner;

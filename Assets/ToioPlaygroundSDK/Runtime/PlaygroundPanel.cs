@@ -22,17 +22,17 @@ namespace toio.Playground
 
         readonly RectTransform panel, content;
         readonly Image grip, close, settings, tapFlash;
-        readonly Text gripLabel;
+        readonly Text gripLabel, notice;
         readonly Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         readonly List<(Image image, Color color, Action click)> buttons = new();
         readonly bool headset = ToioMRSetup.OnHeadset;
         readonly Text status;
         readonly Text detail;
-        bool leftReady, rightReady, pointerLeft;
+        bool leftReady, rightReady, pointerLeft, dragging;
         Vector2 grabPoint;
         Vector2? aim;
         public bool Visible => panel.gameObject.activeSelf;
-        public bool Dragging { get; private set; }
+        public bool Engaged { get; private set; }
         public Vector3 TouchNormal { get; private set; }
         float aspect;
         int y;
@@ -89,6 +89,10 @@ namespace toio.Playground
             settings = reopen.gameObject.AddComponent<Image>();
             settings.color = Slate;
             Label("Settings", reopen, 0, 0, 168, 68, 22, Mint, true, true);
+            var message = Element("Feedback", reopen, -132, 78, 300, 60);
+            message.gameObject.AddComponent<Image>().color = Ink;
+            notice = Label("", message, 8, 0, 284, 60, 17, Subtle, center: true);
+            message.gameObject.SetActive(false);
             settings.gameObject.SetActive(false);
         }
 
@@ -116,10 +120,13 @@ namespace toio.Playground
             return text;
         }
 
-        public void SetText(string connection, string hint)
+        public void SetText(string connection, string hint, string feedback)
         {
             status.text = connection;
             detail.text = hint;
+            if (!headset) return;
+            notice.text = feedback;
+            notice.transform.parent.gameObject.SetActive(!string.IsNullOrEmpty(feedback));
         }
 
         public void Reset()
@@ -181,7 +188,7 @@ namespace toio.Playground
             }
             var eye = setup.ViewCamera.transform;
             panel.parent.SetPositionAndRotation(eye.position + eye.forward * .56f, eye.rotation);
-            if (!canClose && !panel.gameObject.activeSelf) ShowPanel(true);
+            if (!canClose && !Visible) ShowPanel(true);
             close.gameObject.SetActive(canClose);
         }
 
@@ -198,7 +205,7 @@ namespace toio.Playground
         {
             TouchNormal = default;
             aim = null;
-            leftReady = rightReady = Dragging = false;
+            leftReady = rightReady = dragging = false;
             foreach (var (image, color, _) in buttons) image.color = color;
             if (!headset) return;
             close.color = settings.color = grip.color = Slate;
@@ -235,7 +242,8 @@ namespace toio.Playground
             point = default;
             var root = panel.parent;
             var plane = new Plane(root.forward, root.position);
-            if (!setup.HasPointer || !plane.Raycast(setup.Pointer, out float distance)) return false;
+            if (!setup.HasPointer || Vector3.Dot(setup.Pointer.direction, root.forward) <= 0 ||
+                !plane.Raycast(setup.Pointer, out float distance)) return false;
 
             // Smooth in the fixed view plane so moving the panel doesn't feed back into the ray.
             point = root.InverseTransformPoint(setup.Pointer.GetPoint(distance));
@@ -248,7 +256,15 @@ namespace toio.Playground
 
         bool Drag(ToioMRSetup setup, out Vector3 hit)
         {
-            if (setup.HasPointer && setup.Held && setup.PointerLeft == pointerLeft)
+            // A close pinch follows its fingertip, even if the aiming ray disappears.
+            var hand = pointerLeft ? setup.LeftHand : setup.RightHand;
+            if (!aim.HasValue && hand is { pinching: true } contact)
+            {
+                TouchNormal = -panel.forward;
+                Vector2 point = panel.parent.InverseTransformPoint(contact.tip);
+                panel.anchoredPosition = ClampOffset(point - grabPoint);
+            }
+            else if (aim.HasValue && setup.HasPointer && setup.Held && setup.PointerLeft == pointerLeft)
             {
                 if (Aim(setup, out var point)) panel.anchoredPosition = ClampOffset(point - grabPoint);
             }
@@ -278,22 +294,27 @@ namespace toio.Playground
             return over;
         }
 
-        public bool Point(ToioMRSetup setup, bool click, out Vector3 hit)
+        public bool Point(ToioMRSetup setup, out Vector3 hit)
         {
             hit = default;
             TouchNormal = default;
+            Engaged = dragging;
+            bool click = setup.Pressed;
             Vector2 local;
             if (headset)
             {
-                if (Dragging) return Drag(setup, out hit);
-                var surface = panel.gameObject.activeSelf ? panel : settings.rectTransform;
+                if (dragging) return Drag(setup, out hit);
+                var surface = Visible ? panel : settings.rectTransform;
+                bool pinch = click;
                 bool left = Touch(surface, setup.LeftHand, ref leftReady, out var leftPoint, out bool leftTap);
                 bool right = Touch(surface, setup.RightHand, ref rightReady, out var rightPoint, out bool rightTap);
                 if (left || right)
                 {
-                    local = left && !rightTap ? leftPoint : rightPoint;
+                    pointerLeft = left && !rightTap && !(right && setup.RightHand?.down == true);
+                    local = pointerLeft ? leftPoint : rightPoint;
                     TouchNormal = -surface.forward;
-                    click = leftTap || rightTap;
+                    click = pointerLeft ? leftTap : rightTap;
+                    pinch = (pointerLeft ? setup.LeftHand : setup.RightHand)?.down == true;
                     aim = null;
                 }
                 else if (Aim(setup, out var point))
@@ -305,6 +326,7 @@ namespace toio.Playground
                 }
                 hit = surface.TransformPoint(local);
                 bool onSurface = surface.rect.Contains(local);
+                Engaged = onSurface && (click || pinch);
                 if (surface != panel)
                 {
                     settings.color = onSurface ? Color.Lerp(Slate, Color.white, .25f) : Slate;
@@ -316,10 +338,10 @@ namespace toio.Playground
                     ShowPanel(false);
                     return true;
                 }
-                if (Highlight(grip, Slate, onSurface, hit) && click && aim.HasValue && setup.Held)
+                if (Highlight(grip, Slate, onSurface, hit) && pinch)
                 {
                     grabPoint = local;
-                    Dragging = true;
+                    dragging = true;
                     grip.color = Color.Lerp(Slate, Mint, .32f);
                     gripLabel.text = "Release to keep here";
                 }
