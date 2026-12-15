@@ -9,7 +9,7 @@ namespace toio.Playground
     // The window can be moved independently of the fixed shortcuts and robot readout.
     internal sealed class PlaygroundPanel
     {
-        const int Width = 368, QuestHeight = 666, Padding = 24;
+        const int Width = 368, QuestHeight = 666, Padding = 24, ShortcutWidth = 168;
         const float MetersPerPixel = .00058f;
         static readonly Rect GripZone = new(-92, -QuestHeight * .5f - 52, 184, 56);
         static Sprite disk;
@@ -84,13 +84,13 @@ namespace toio.Playground
                 dock.sortingOrder = canvas.sortingOrder + 1;
                 shortcut = (RectTransform)dock.transform;
                 shortcut.SetParent(parent, false);
-                shortcut.sizeDelta = new Vector2(168, 84);
+                shortcut.sizeDelta = new Vector2(ShortcutWidth, 84);
                 shortcut.localScale = Vector3.one * MetersPerPixel;
                 shortcut.gameObject.SetActive(false);
             }
             else
             {
-                shortcut = Element("Playground shortcuts", (RectTransform)canvas.transform, 0, 0, 168, 84);
+                shortcut = Element("Playground shortcuts", (RectTransform)canvas.transform, 0, 0, ShortcutWidth, 84);
                 shortcut.anchorMin = shortcut.anchorMax = Vector2.one;
                 shortcut.pivot = Vector2.one * .5f;
                 shortcut.anchoredPosition = new Vector2(-120, -44);
@@ -111,7 +111,9 @@ namespace toio.Playground
                 knob.sprite = Disk();
                 knob.color = Mint;
             }
-            robots = Element("Robot status", shortcut, headset ? -296 : -572, 96, Width, 88 + 58 * actors.Length);
+            // The status window opens to the left of Settings, even with the shortcuts on the right.
+            int statusX = headset ? ShortcutWidth - 2 * Width - Padding : -572;
+            robots = Element("Robot status", shortcut, statusX, 96, Width, 88 + 58 * actors.Length);
             robots.gameObject.AddComponent<Image>().color = Ink;
             Label("ROBOT STATUS", robots, Padding, 8, 320, 36, 20, Color.white, true);
             Label("ROLE", robots, Padding, 45, 112, 28, 14, Subtle, true);
@@ -297,8 +299,9 @@ namespace toio.Playground
                 // Wait for the floor-level rig's first valid eye height before fixing the window in the room.
                 if (eye.position.y < .1f) return;
                 PlaceNear(eye);
-                // Fix the two buttons above the original window, independent of later head or grip motion.
-                shortcut.SetPositionAndRotation(panel.parent.TransformPoint(-196, 430, 0), panel.rotation);
+                // Align the right edges once. Moving the window or turning the head leaves the buttons in place.
+                float shortcutX = (Width - ShortcutWidth) * .5f;
+                shortcut.SetPositionAndRotation(panel.parent.TransformPoint(shortcutX, 430, 0), panel.rotation);
                 shortcut.gameObject.SetActive(true);
                 placed = true;
                 panel.parent.gameObject.SetActive(true);
