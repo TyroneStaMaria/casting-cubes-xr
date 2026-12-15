@@ -1,0 +1,19 @@
+{
+  "name": "@casting-cubes/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/main.ts",
+    "start": "node src/main.ts",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@casting-cubes/contracts": "workspace:*",
+    "@effect/platform-node": "4.2.1",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "7.0.2"
+  }
+}

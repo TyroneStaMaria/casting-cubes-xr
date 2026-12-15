@@ -1,0 +1,9 @@
+{
+  "name": "@casting-cubes/contracts",
+  "private": true,
+  "type": "module",
+  "exports": "./src/api.ts",
+  "dependencies": {
+    "effect": "4.2.1"
+  }
+}

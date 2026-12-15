@@ -1,0 +1,13 @@
+{
+  "name": "@casting-cubes/root",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @casting-cubes/server --filter @casting-cubes/simulator run dev",
+    "dev:simulator": "pnpm --filter @casting-cubes/simulator dev",
+    "build:simulator": "pnpm --filter @casting-cubes/simulator build",
+    "dev:server": "pnpm --filter @casting-cubes/server dev",
+    "start:server": "pnpm --filter @casting-cubes/server start",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

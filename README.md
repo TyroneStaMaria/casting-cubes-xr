@@ -1,8 +1,60 @@
 # casting-cubes-xr
 
-A single-user toio playground for Meta Quest 3 and 3S. Open this folder in Unity **6000.3.30f1**. The SDK is already imported. Unity needs Git to fetch the pinned UniTask package on a fresh machine.
+A single-user toio playground for Meta Quest 3 and 3S. The pnpm workspace lives at the repository root and the Unity project lives in `apps/xr/`.
 
-## Desktop simulation
+## Workspace
+
+| Location | Purpose |
+| --- | --- |
+| `apps/xr/` | Unity desktop simulation and Quest runtime |
+| `apps/simulator/` | Standalone 2D web simulator using React, Vite, and SVG |
+| `apps/server/` | Node.js backend using Effect HttpApi |
+| `libs/contracts/` | Shared API contracts |
+
+Use Node.js 24 and the pnpm version pinned in `package.json`. Run pnpm commands from the repository root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm -r list --depth -1
+```
+
+## Web simulator
+
+Run `pnpm dev` to start the simulator and backend together. Open the local URL printed by Vite (usually [127.0.0.1:5173](http://127.0.0.1:5173/)). Use `pnpm dev:simulator` to run just the browser app.
+
+The browser controls movement. It sends the mat and rover state to the backend up to four times per second during motion and refreshes it every ten seconds while idle. Click **Connected** to inspect the latest snapshot. If the backend is unavailable, **Local only** appears and the controls keep working. The simulator retries every five seconds and sends the current state when it reconnects.
+
+- Drag either rover to place it directly. Select a rover on the mat or in the **Rovers** panel.
+- Click the mat or enter X and Y to preview a destination. Press **Enter** or **Move** to start. The speed slider applies to both rovers.
+- Press **Space** or **Stop all** to interrupt motion. **Reset** restores both starting positions and the default speed.
+- **Copy state** copies the mat dimensions and both rover positions, headings, and statuses as JSON.
+
+The mat uses the Unity scene’s dot coordinates. Destinations range from X 120 to 380 and Y 164 to 336. Headings increase clockwise from 0° pointing right. Moves follow straight lines and stop if another rover blocks the path. The simulator approximates cube clearance and speed.
+
+Run `pnpm build:simulator` for a production build in `apps/simulator/dist/`. Run `pnpm typecheck` to check the workspace.
+
+## Backend
+
+Run `pnpm dev:server` to restart the server automatically when source files change. Use `pnpm start:server` to run it without watching files. Both commands run TypeScript directly in Node.js. Run `pnpm typecheck` separately to check the server and shared API contract.
+
+The server listens on `127.0.0.1:3000` by default. Set the `HOST` and `PORT` environment variables to override the address or port.
+
+- [GET /health](http://127.0.0.1:3000/health) returns `{"status":"ok"}`.
+- `PUT /simulator/state` replaces the single in-memory snapshot with the same JSON shown by **Copy state**.
+- [GET /simulator/state](http://127.0.0.1:3000/simulator/state) returns the latest snapshot or `null` before the first update. Restarting the server clears the snapshot.
+- [GET /openapi.json](http://127.0.0.1:3000/openapi.json) returns the OpenAPI specification generated from [the shared Effect HttpApi contract](libs/contracts/src/api.ts).
+
+Vite forwards browser requests under `/api/` to `http://127.0.0.1:3000/`, stripping the prefix. A separate static host needs the same proxy for connected mode.
+
+Define endpoint schemas in `libs/contracts/src/api.ts` and implement their handlers in `apps/server/src/main.ts`.
+
+## Unity setup
+
+In Unity Hub, add `apps/xr/` as a local project and open it with Unity **6000.3.30f1**. If Hub still lists the repository root, use the new `apps/xr/` entry. The SDK is already imported. Unity needs Git to fetch the pinned UniTask package on a fresh machine. You can use Unity without installing Node.js or pnpm.
+
+All `Assets/`, `Builds/`, and `Library/` paths below are relative to `apps/xr/`.
+
+## Unity desktop simulation
 
 1. Open `Assets/ToioPlayground/Playground.unity` and press **Play**. Leave **Connect Type** on **Auto** in **Toio Manager**. Wait for **2 connected**. OpenXR can report an unavailable headset while the simulator runs.
 2. Hold the left mouse button and loop around one or more cubes. Release to select them. Hold the right button and drag to preview the move, then release to send it. Press **Space** or choose **Stop all** to stop.

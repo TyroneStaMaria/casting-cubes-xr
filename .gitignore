@@ -1,4 +1,10 @@
-# Unity caches and local editor state
+# pnpm workspace
+node_modules/
+.pnpm-store/
+/apps/*/dist/
+/libs/*/dist/
+
+# Local Unity output left at the root by checkouts predating the move to apps/xr
 /[Ll]ibrary/
 /[Tt]emp/
 /[Oo]bj/
@@ -8,18 +14,19 @@
 /[Rr]ecordings/
 /.utmp/
 
-# Builds and generated debug data
 /[Bb]uild/
 /[Bb]uilds/
 /*_BackUpThisFolder_ButDontShipItWithYourGame/
 /*_BurstDebugInformation_DoNotShip/
+
+# Android builds
 *.apk
 *.aab
 
 # Generated IDE projects and local settings
-/.vs/
-/.vscode/
-/.idea/
+.vs/
+.vscode/
+.idea/
 *.csproj
 *.unityproj
 *.sln
