@@ -31,7 +31,7 @@ namespace toio.Playground
 
         void Start()
         {
-            panel = new PlaygroundPanel(transform);
+            panel = new PlaygroundPanel(transform, manager.actors);
             ink = new PlaygroundInk(transform, Board, lineMaterial);
             gesture = new CubeGesture(Board, manager.actors, Notify);
             setupPage = !setup.IsAligned;
@@ -69,9 +69,9 @@ namespace toio.Playground
                     : "Drag inside to move. Drag a gold corner to rotate. The arrow marks the top edge.");
                 if (ToioMRSetup.OnHeadset)
                 {
-                    panel.Row((placement.SettingCenter ? "Cancel touch" : "Touch center", () =>
+                    panel.Row((placement.SettingCenter ? "Cancel pin" : "Center pin", () =>
                     {
-                        placement.SettingCenter = !placement.SettingCenter;
+                        placement.ToggleCenter(setup.ViewCamera.transform);
                         BuildPanel();
                     }, placement.SettingCenter ? Amber : default),
                         ("Bring here", () => { placement.BringHere(setup.ViewCamera.transform); BuildPanel(); }, default));
@@ -111,6 +111,9 @@ namespace toio.Playground
                 panel.Section("01     CUBES");
                 panel.Row(("Connect", Connect, default), ("Claim next", manager.ClaimNext, default));
                 panel.Row(("Select all", () => gesture.Select(_ => true), default), ("Deselect", gesture.Deselect, default));
+                panel.Row(("Slower", () => ChangeSpeed(-ToioManager.SpeedStep), default),
+                    ($"Speed {manager.DriveSpeed}", null, Mint),
+                    ("Faster", () => ChangeSpeed(ToioManager.SpeedStep), default));
                 panel.Section("02     BOARD");
                 panel.Row((editingBlocks ? "Done editing" : "Edit blocks", () =>
                 {
@@ -124,6 +127,14 @@ namespace toio.Playground
                     (recorder.IsReplaying ? "End replay" : "Replay", Replay, recorder.IsReplaying ? Mint : default));
             }
             nextStatus = 0;
+        }
+
+        void ChangeSpeed(int step)
+        {
+            int before = manager.DriveSpeed;
+            manager.DriveSpeed += step;
+            if (manager.DriveSpeed != before) BuildPanel();
+            else Notify(step < 0 ? "Already at minimum speed." : "Already at maximum speed.");
         }
 
         void Connect()
@@ -244,7 +255,7 @@ namespace toio.Playground
                 BuildPanel();
             }
             if (!ToioMRSetup.OnHeadset && Keyboard.current?.spaceKey.wasPressedThisFrame == true) Stop();
-            panel.Place(setup, setup.IsAligned && !setupPage);
+            panel.Place(setup);
             ProcessPointer();
             ink.Destination(gesture, Playing);
             if (Time.unscaledTime >= nextStatus)
@@ -260,7 +271,9 @@ namespace toio.Playground
         {
             if (placement != null)
             {
-                if (placement.SettingCenter) return "Touch the mat center with your index fingertip, then pinch.";
+                if (placement.SettingCenter) return placement.HoldingPin
+                    ? "Place the pin tip at the mat center. Open your fingers to drop it."
+                    : "Pinch the top of the pin and carry it to the center of the mat.";
                 if (ToioMRSetup.OnHeadset && placement.HeldCorner >= 0)
                 {
                     if (!placement.Turning) return placement.CubePinned
@@ -306,14 +319,23 @@ namespace toio.Playground
             bool headset = ToioMRSetup.OnHeadset;
             Vector3 hit = default;
             if (!headset && !setup.Held) placement?.Release();
-            bool measuring = corner > 0 || placement is { SettingCenter: true };
             var aimingHand = setup.PointerLeft ? setup.LeftHand : setup.RightHand;
-            bool overMenu = !gesture.Active && placement?.Dragging != true &&
-                panel.Point(setup, placement?.NearHandle(aimingHand) != true, out hit);
+            bool nearGrab = placement != null && (placement.SettingCenter
+                ? placement.PinNear(aimingHand) : placement.NearHandle(aimingHand));
+            bool overMenu = !gesture.Active && placement?.Dragging != true && placement?.HoldingPin != true &&
+                panel.Point(setup, !nearGrab, out hit);
             bool usingMenu = overMenu && panel.Engaged;
             // An idle aiming ray can cross the menu while the other hand works on the mat.
             if (headset && !usingMenu)
             {
+                if (placement is { SettingCenter: true } && placement.UpdatePin(setup, out var pin) &&
+                    (!overMenu || placement.HoldingPin))
+                {
+                    if (overMenu) panel.CancelInteraction();
+                    if (!placement.SettingCenter) BuildPanel();
+                    ink.Pointer(setup, pin, true, true, placement, active: placement.HoldingPin);
+                    return;
+                }
                 if (placement is { SettingCenter: false } &&
                     (placement.Grab(setup, out var grab) || placement.Hover(setup, out grab)) &&
                     (!overMenu || placement.Dragging))
@@ -330,7 +352,7 @@ namespace toio.Playground
                 }
             }
             bool pinch = setup.LeftHand?.down == true || setup.RightHand?.down == true;
-            if (measuring && !usingMenu && (!overMenu || pinch))
+            if (corner > 0 && !usingMenu && (!overMenu || pinch))
             {
                 Measure();
                 return;
@@ -408,12 +430,7 @@ namespace toio.Playground
                 down = hand.Value.down;
                 hit = hand.Value.tip;
             }
-            if (down && placement != null)
-            {
-                placement.SetCenter(hit);
-                BuildPanel();
-            }
-            else if (down) TouchCorner(hit);
+            if (down) TouchCorner(hit);
             ink.Pointer(setup, hit, ToioMRSetup.OnHeadset || setup.HasPointer, false, placement, Vector3.up, down);
         }
     }

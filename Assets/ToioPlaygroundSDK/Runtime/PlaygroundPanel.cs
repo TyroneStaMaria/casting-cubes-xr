@@ -6,7 +6,7 @@ using UnityEngine.UI;
 
 namespace toio.Playground
 {
-    // Both pages share one floor-space window. Only the closed shortcut follows the eye.
+    // The window can be moved independently of the fixed shortcuts and robot readout.
     internal sealed class PlaygroundPanel
     {
         const int Width = 368, QuestHeight = 666, Padding = 24;
@@ -21,16 +21,19 @@ namespace toio.Playground
         static readonly Color Subtle = new Color32(167, 191, 210, 255);
         static readonly Color RestingGrip = new Color32(227, 235, 245, 175);
         static readonly Color RestingIcon = new Color32(14, 26, 40, 180);
+        static readonly Color OpenIcon = new Color32(30, 100, 94, 240);
 
-        readonly RectTransform panel, content, shortcut;
-        readonly Image grip, close, settings, tapFlash;
+        readonly RectTransform panel, content, shortcut, robots;
+        readonly Image grip, close, settings, robotIcon, tapFlash;
         readonly Text notice;
         readonly Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         readonly List<(Image image, Color color, Action click)> buttons = new();
+        readonly List<(ToioActor actor, Text role, Text position, Text battery)> readings = new();
         readonly bool headset = ToioMRSetup.OnHeadset;
         readonly Text status;
         readonly Text detail;
-        bool leftReady, rightReady, pointerLeft, dragging, placed;
+        bool pointerLeft, dragging, placed;
+        RectTransform leftReady, rightReady, aimSurface;
         Vector3 grabPoint;
         float grabDistance;
         Vector2? aim;
@@ -40,7 +43,7 @@ namespace toio.Playground
         float aspect;
         int y;
 
-        public PlaygroundPanel(Transform parent)
+        public PlaygroundPanel(Transform parent, ToioActor[] actors)
         {
             int height = headset ? QuestHeight : 740;
             var canvas = new GameObject("Playground controls", typeof(Canvas)).GetComponent<Canvas>();
@@ -66,13 +69,65 @@ namespace toio.Playground
             panel = Element("Panel", (RectTransform)canvas.transform, 0, 0, Width, height);
             panel.anchorMin = panel.anchorMax = new Vector2(headset ? .5f : 1, .5f);
             panel.pivot = new Vector2(headset ? .5f : 1, .5f);
-            panel.anchoredPosition = headset ? Vector2.zero : new Vector2(-28, 0);
+            panel.anchoredPosition = headset ? Vector2.zero : new Vector2(-28, -31);
             panel.gameObject.AddComponent<Image>().color = Ink;
             Element("Accent", panel, 0, 0, Width, 5).gameObject.AddComponent<Image>().color = Mint;
             Label("toio   /   PLAYGROUND", panel, Padding, 17, headset ? 222 : 320, 42, headset ? 19 : 23, Color.white, true);
             status = Label("", panel, Padding, 55, 320, 52, 17, Mint);
             detail = Label("", panel, Padding, headset ? 588 : 656, 320, 70, 17, Subtle);
             content = Element("Page", panel, 0, 0, Width, height);
+
+            if (headset)
+            {
+                var dock = new GameObject("Playground shortcuts", typeof(Canvas)).GetComponent<Canvas>();
+                dock.renderMode = RenderMode.WorldSpace;
+                dock.sortingOrder = canvas.sortingOrder + 1;
+                shortcut = (RectTransform)dock.transform;
+                shortcut.SetParent(parent, false);
+                shortcut.sizeDelta = new Vector2(168, 84);
+                shortcut.localScale = Vector3.one * MetersPerPixel;
+                shortcut.gameObject.SetActive(false);
+            }
+            else
+            {
+                shortcut = Element("Playground shortcuts", (RectTransform)canvas.transform, 0, 0, 168, 84);
+                shortcut.anchorMin = shortcut.anchorMax = Vector2.one;
+                shortcut.pivot = Vector2.one * .5f;
+                shortcut.anchoredPosition = new Vector2(-120, -44);
+            }
+            robotIcon = ShortcutIcon("Robot status", 14);
+            var face = robotIcon.rectTransform;
+            Element("Antenna", face, 27, 12, 2, 7).gameObject.AddComponent<Image>().color = Mint;
+            Element("Head", face, 13, 18, 30, 21).gameObject.AddComponent<Image>().color = Color.white;
+            Element("Visor", face, 16, 21, 24, 15).gameObject.AddComponent<Image>().color = Ink;
+            foreach (int x in new[] { 20, 31 })
+                Element("Eye", face, x, 25, 5, 7).gameObject.AddComponent<Image>().color = Mint;
+            settings = ShortcutIcon("Settings", 98);
+            for (int i = 0; i < 3; i++)
+            {
+                int y = 18 + i * 10;
+                Element("Track", settings.rectTransform, 14, y - 1, 28, 2).gameObject.AddComponent<Image>().color = Color.white;
+                var knob = Element("Knob", settings.rectTransform, i == 1 ? 31 : 18, y - 4, 8, 8).gameObject.AddComponent<Image>();
+                knob.sprite = Disk();
+                knob.color = Mint;
+            }
+            robots = Element("Robot status", shortcut, headset ? -296 : -572, 96, Width, 88 + 58 * actors.Length);
+            robots.gameObject.AddComponent<Image>().color = Ink;
+            Label("ROBOT STATUS", robots, Padding, 8, 320, 36, 20, Color.white, true);
+            Label("ROLE", robots, Padding, 45, 112, 28, 14, Subtle, true);
+            Label("MAT  (X, Y)", robots, 136, 45, 120, 28, 14, Subtle, true, true);
+            Label("BATTERY", robots, 260, 45, 84, 28, 14, Subtle, true, true);
+            foreach (var actor in actors)
+            {
+                int top = 74 + readings.Count * 58;
+                Element("Divider", robots, Padding, top, 320, 1).gameObject.AddComponent<Image>().color = Slate;
+                var role = Label("", robots, Padding, top, 112, 58, 17, Color.white, true);
+                var position = Label("", robots, 136, top, 120, 58, 17, Color.white, center: true);
+                var battery = Label("", robots, 260, top, 84, 58, 17, Color.white, true, true);
+                readings.Add((actor, role, position, battery));
+            }
+            robots.gameObject.SetActive(false);
+            HighlightShortcuts();
             if (!headset) return;
 
             close = Element("Close", panel, 252, 11, 104, 48).gameObject.AddComponent<Image>();
@@ -88,31 +143,35 @@ namespace toio.Playground
             grip.color = RestingGrip;
             tapFlash = Element("Tap", panel, 0, 0, 0, 0).gameObject.AddComponent<Image>();
 
-            var icon = new GameObject("Settings", typeof(Canvas)).GetComponent<Canvas>();
-            icon.renderMode = RenderMode.WorldSpace;
-            icon.sortingOrder = canvas.sortingOrder;
-            shortcut = (RectTransform)icon.transform;
-            shortcut.SetParent(parent, false);
-            shortcut.sizeDelta = new Vector2(84, 84);
-            shortcut.localScale = Vector3.one * MetersPerPixel;
-            settings = Element("Sliders", shortcut, 14, 14, 56, 56).gameObject.AddComponent<Image>();
-            settings.sprite = Disk();
-            settings.color = RestingIcon;
-            for (int i = 0; i < 3; i++)
-            {
-                int y = 18 + i * 10;
-                Element("Track", settings.rectTransform, 14, y - 1, 28, 2).gameObject.AddComponent<Image>().color = Color.white;
-                var knob = Element("Knob", settings.rectTransform, i == 1 ? 31 : 18, y - 4, 8, 8).gameObject.AddComponent<Image>();
-                knob.sprite = Disk();
-                knob.color = Mint;
-            }
-            shortcut.gameObject.SetActive(false);
-
             var message = Element("Feedback", (RectTransform)canvas.transform, 0, 0, 300, 60);
             message.pivot = Vector2.one * .5f;
             message.gameObject.AddComponent<Image>().color = RestingIcon;
             notice = Label("", message, 8, 0, 284, 60, 17, Subtle, center: true);
             message.gameObject.SetActive(false);
+        }
+
+        Image ShortcutIcon(string name, int x)
+        {
+            var icon = Element(name, shortcut, x, 14, 56, 56).gameObject.AddComponent<Image>();
+            icon.sprite = Disk();
+            return icon;
+        }
+
+        void RefreshRobots()
+        {
+            foreach (var (actor, role, position, battery) in readings)
+            {
+                role.text = actor ? actor.role : "Unassigned";
+                role.color = actor ? actor.color : Subtle;
+                bool connected = actor && actor.IsConnected;
+                bool tracked = actor && actor.IsTracked;
+                position.text = tracked ? $"{actor.MatPosition.x:0}, {actor.MatPosition.y:0}"
+                    : connected ? "Off mat" : "Offline";
+                position.color = tracked ? Color.white : Subtle;
+                int charge = connected ? actor.Cube.battery : -1;
+                battery.text = charge is >= 0 and <= 100 ? $"{charge}%" : "-";
+                battery.color = charge < 0 ? Subtle : charge <= 20 ? Amber : Mint;
+            }
         }
 
         // One small mask for the icon, slider knobs and rounded ends of the grip.
@@ -160,6 +219,7 @@ namespace toio.Playground
         {
             status.text = connection;
             detail.text = hint;
+            if (robots.gameObject.activeSelf) RefreshRobots();
             if (!headset) return;
             var message = notice.transform.parent;
             bool show = !Visible && !string.IsNullOrEmpty(feedback);
@@ -202,7 +262,7 @@ namespace toio.Playground
                 var background = rect.gameObject.AddComponent<Image>();
                 background.color = active ? accent : Slate;
                 Label(label, rect, 0, 0, w, height, 18, active ? Ink : Color.white, true, true);
-                buttons.Add((background, background.color, action));
+                if (action != null) buttons.Add((background, background.color, action));
                 x += w + 8;
             }
             y += height + 8;
@@ -216,7 +276,7 @@ namespace toio.Playground
                 Quaternion.LookRotation(Vector3.ProjectOnPlane(offset, Vector3.up)));
         }
 
-        public void Place(ToioMRSetup setup, bool canClose)
+        public void Place(ToioMRSetup setup)
         {
             if (!setup.ViewCamera) return;
             if (!headset)
@@ -237,15 +297,12 @@ namespace toio.Playground
                 // Wait for the floor-level rig's first valid eye height before fixing the window in the room.
                 if (eye.position.y < .1f) return;
                 PlaceNear(eye);
+                // Fix the two buttons above the original window, independent of later head or grip motion.
+                shortcut.SetPositionAndRotation(panel.parent.TransformPoint(-196, 430, 0), panel.rotation);
+                shortcut.gameObject.SetActive(true);
                 placed = true;
                 panel.parent.gameObject.SetActive(true);
             }
-            if (!Visible)
-            {
-                if (canClose) shortcut.SetPositionAndRotation(eye.TransformPoint(.245f, .18f, .56f), eye.rotation);
-                else ShowPanel(true, eye);
-            }
-            close.gameObject.SetActive(canClose);
         }
 
         void ShowPanel(bool open, Transform eye)
@@ -253,7 +310,7 @@ namespace toio.Playground
             var normal = TouchNormal;
             CancelInteraction();
             TouchNormal = normal; // The cursor still needs the tap normal for this frame.
-            if (open)
+            if (open && headset)
             {
                 // Keep a nearby placement. Calling the menu from across the room brings it back into view.
                 var offset = panel.position - eye.position;
@@ -262,50 +319,68 @@ namespace toio.Playground
                     PlaceNear(eye);
                 notice.transform.parent.gameObject.SetActive(false);
             }
-            else shortcut.SetPositionAndRotation(eye.TransformPoint(.245f, .18f, .56f), eye.rotation);
             panel.gameObject.SetActive(open);
-            shortcut.gameObject.SetActive(!open);
+            HighlightShortcuts();
+        }
+
+        void HighlightShortcuts(Image hover = null)
+        {
+            Color Tint(Image icon, bool open)
+            {
+                var color = open ? OpenIcon : RestingIcon;
+                return hover == icon ? Color.Lerp(color, Color.white, .3f) : color;
+            }
+            settings.color = Tint(settings, Visible);
+            robotIcon.color = Tint(robotIcon, robots.gameObject.activeSelf);
         }
 
         public void CancelInteraction()
         {
             TouchNormal = default;
             aim = null;
-            leftReady = rightReady = dragging = false;
+            aimSurface = leftReady = rightReady = null;
+            dragging = false;
             foreach (var (image, color, _) in buttons) image.color = color;
+            HighlightShortcuts();
             if (!headset) return;
             close.color = Slate;
-            settings.color = RestingIcon;
             grip.color = RestingGrip;
             grip.rectTransform.localScale = Vector3.one;
             tapFlash.rectTransform.sizeDelta = Vector2.zero;
         }
 
-        bool Contains(RectTransform surface, Vector2 local) =>
-            surface.rect.Contains(local) || (surface == panel && GripZone.Contains(local));
+        bool Contains(RectTransform surface, Vector2 local)
+        {
+            if (surface.rect.Contains(local)) return true;
+            if (surface == panel) return GripZone.Contains(local);
+            return robots.gameObject.activeSelf && robots.rect.Contains(robots.InverseTransformPoint(surface.TransformPoint(local)));
+        }
 
-        bool Touch(RectTransform surface, ToioMRSetup.HandContact? hand, ref bool ready, out Vector2 local, out bool tap)
+        bool Near(RectTransform surface, Vector3 tip, out Vector2 local, out float front)
+        {
+            front = Vector3.Dot(surface.position - tip, surface.forward);
+            local = surface.InverseTransformPoint(tip);
+            return front >= -.04f && front <= .055f && Contains(surface, local);
+        }
+
+        RectTransform Touch(ToioMRSetup.HandContact? hand, ref RectTransform ready, out Vector2 local, out bool tap)
         {
             local = default;
             tap = false;
-            if (!hand.HasValue)
-            {
-                ready = false;
-                return false;
-            }
+            if (!hand.HasValue) return ready = null;
             var tip = hand.Value.tip;
-            float front = Vector3.Dot(surface.position - tip, surface.forward);
-            local = surface.InverseTransformPoint(tip);
-            if (!Contains(surface, local) || front < -.04f || front > .055f)
+            var surface = shortcut;
+            if (!Near(shortcut, tip, out local, out float front))
             {
-                ready = false;
-                return false;
+                if (!Visible || !Near(panel, tip, out local, out front)) return ready = null;
+                surface = panel;
             }
             // Arm on the way in, then require a finger lift before another tap, even across page changes.
-            if (front > .02f && !hand.Value.pinching) ready = true;
+            if (ready != surface) ready = null;
+            if (front > .02f && !hand.Value.pinching && !hand.Value.fist) ready = surface;
             tap = ready && (front <= .006f || hand.Value.down);
-            if (tap) ready = false;
-            return true;
+            if (tap) ready = null;
+            return surface;
         }
 
         bool Aim(ToioMRSetup setup, RectTransform surface, out Vector2 point)
@@ -315,13 +390,15 @@ namespace toio.Playground
             if (!setup.HasPointer || !plane.Raycast(setup.Pointer, out float distance)) return false;
 
             point = surface.InverseTransformPoint(setup.Pointer.GetPoint(distance));
+            if (!Contains(surface, point)) return false;
             // From behind the window only its grip works. Pulling it turns the window back toward you.
             if (Vector3.Dot(setup.Pointer.direction, surface.forward) < 0 &&
                 (surface != panel || !GripZone.Contains(point))) return false;
-            if (aim is Vector2 previous && pointerLeft == setup.PointerLeft && Vector2.Distance(point, previous) < 75)
+            if (aimSurface == surface && aim is Vector2 previous && pointerLeft == setup.PointerLeft && Vector2.Distance(point, previous) < 75)
                 point = Vector2.Lerp(previous, point, 1 - Mathf.Exp(-28 * Time.unscaledDeltaTime));
             pointerLeft = setup.PointerLeft;
             aim = point;
+            aimSurface = surface;
             return true;
         }
 
@@ -370,6 +447,23 @@ namespace toio.Playground
             return over;
         }
 
+        void PointAtShortcuts(Vector2 local, bool click, Transform eye)
+        {
+            Image hover = shortcut.rect.Contains(local) ? (local.x < 0 ? robotIcon : settings) : null;
+            if (click && hover == settings) ShowPanel(!Visible, eye);
+            if (click && hover == robotIcon)
+            {
+                robots.gameObject.SetActive(!robots.gameObject.activeSelf);
+                if (robots.gameObject.activeSelf) RefreshRobots();
+            }
+            HighlightShortcuts(hover);
+            foreach (var (image, color, _) in buttons) image.color = color;
+            if (!headset) return;
+            close.color = Slate;
+            grip.color = RestingGrip;
+            grip.rectTransform.localScale = Vector3.one;
+        }
+
         public bool Point(ToioMRSetup setup, bool allowAim, out Vector3 hit)
         {
             hit = default;
@@ -381,20 +475,23 @@ namespace toio.Playground
             {
                 if (!placed) return false;
                 if (dragging) return Drag(setup, out hit);
-                var surface = Visible ? panel : shortcut;
+                RectTransform surface;
                 bool pinch = click;
-                bool left = Touch(surface, setup.LeftHand, ref leftReady, out var leftPoint, out bool leftTap);
-                bool right = Touch(surface, setup.RightHand, ref rightReady, out var rightPoint, out bool rightTap);
+                var left = Touch(setup.LeftHand, ref leftReady, out var leftPoint, out bool leftTap);
+                var right = Touch(setup.RightHand, ref rightReady, out var rightPoint, out bool rightTap);
                 if (left || right)
                 {
                     pointerLeft = left && !rightTap && !(right && setup.RightHand?.down == true);
+                    surface = pointerLeft ? left : right;
                     local = pointerLeft ? leftPoint : rightPoint;
                     TouchNormal = -surface.forward;
                     click = pointerLeft ? leftTap : rightTap;
                     pinch = (pointerLeft ? setup.LeftHand : setup.RightHand)?.down == true;
                     aim = null;
                 }
-                else if (!allowAim || !Aim(setup, surface, out local))
+                else if (allowAim && Aim(setup, shortcut, out local)) surface = shortcut;
+                else if (allowAim && Visible && Aim(setup, panel, out local)) surface = panel;
+                else
                 {
                     CancelInteraction();
                     return false;
@@ -404,10 +501,10 @@ namespace toio.Playground
                 Engaged = onSurface && (click || pinch);
                 if (surface == shortcut)
                 {
-                    settings.color = onSurface ? Slate : RestingIcon;
-                    if (onSurface && click) ShowPanel(true, setup.ViewCamera.transform);
+                    PointAtShortcuts(local, click, setup.ViewCamera.transform);
                     return onSurface;
                 }
+                HighlightShortcuts();
                 if (close.gameObject.activeSelf && Highlight(close, Slate, onSurface, hit) && click)
                 {
                     ShowPanel(false, setup.ViewCamera.transform);
@@ -429,8 +526,16 @@ namespace toio.Playground
             else
             {
                 if (Mouse.current == null) return false;
-                RectTransformUtility.ScreenPointToLocalPointInRectangle(panel,
-                    Mouse.current.position.ReadValue(), null, out local);
+                var mouse = Mouse.current.position.ReadValue();
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(shortcut, mouse, null, out local);
+                if (Contains(shortcut, local))
+                {
+                    PointAtShortcuts(local, click, setup.ViewCamera.transform);
+                    return true;
+                }
+                HighlightShortcuts();
+                if (!Visible) return false;
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(panel, mouse, null, out local);
             }
             bool inside = headset ? Contains(panel, local) : panel.rect.Contains(local);
             var buttonPoint = headset ? hit : panel.TransformPoint(local);
