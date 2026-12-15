@@ -307,7 +307,9 @@ namespace toio.Playground
             Vector3 hit = default;
             if (!headset && !setup.Held) placement?.Release();
             bool measuring = corner > 0 || placement is { SettingCenter: true };
-            bool overMenu = !gesture.Active && placement?.Dragging != true && panel.Point(setup, out hit);
+            var aimingHand = setup.PointerLeft ? setup.LeftHand : setup.RightHand;
+            bool overMenu = !gesture.Active && placement?.Dragging != true &&
+                panel.Point(setup, placement?.NearHandle(aimingHand) != true, out hit);
             bool usingMenu = overMenu && panel.Engaged;
             // An idle aiming ray can cross the menu while the other hand works on the mat.
             if (headset && !usingMenu)

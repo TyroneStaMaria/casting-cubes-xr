@@ -10,6 +10,7 @@ namespace toio.Playground
         const float GrabReach = .08f;
         public const float HandleHeight = .145f;
         const float HandleReach = .105f;
+        const float PinchMargin = .035f;
 
         struct PinchWindow
         {
@@ -93,6 +94,11 @@ namespace toio.Playground
             HeldCorner = HoveredCorner = secondHover = -1;
         }
 
+        // A hand reaching for a handle can also cast an aiming ray through the menu.
+        public bool NearHandle(ToioMRSetup.HandContact? contact) =>
+            !SettingCenter && contact is { fist: false } hand &&
+            Corner(Local(hand.point), hand.down ? PinchMargin : 0) >= 0;
+
         // Quest reports down only after a tracked open hand. Allow a near miss to
         // settle into that same handle, never a held pinch arriving from elsewhere.
         bool TryPinch(ToioMRSetup.HandContact? contact, ref PinchWindow window, out int corner)
@@ -107,7 +113,7 @@ namespace toio.Playground
             {
                 window = default;
                 if (CanGrab(hand.point, out corner)) return true;
-                int nearby = Corner(Local(hand.point), .035f);
+                int nearby = Corner(Local(hand.point), PinchMargin);
                 if (nearby >= 0)
                     window = new PinchWindow { corner = nearby, until = Time.unscaledTime + .15f };
                 return false;

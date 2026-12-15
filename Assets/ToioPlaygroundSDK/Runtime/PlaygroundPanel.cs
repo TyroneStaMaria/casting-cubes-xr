@@ -212,7 +212,7 @@ namespace toio.Playground
         void PlaceNear(Transform eye)
         {
             var yaw = Quaternion.Euler(0, eye.eulerAngles.y, 0);
-            var offset = yaw * new Vector3(.32f, -.07f, .60f);
+            var offset = yaw * new Vector3(.375f, -.07f, .60f);
             panel.parent.SetPositionAndRotation(eye.position + offset,
                 Quaternion.LookRotation(Vector3.ProjectOnPlane(offset, Vector3.up)));
         }
@@ -313,10 +313,12 @@ namespace toio.Playground
         {
             point = default;
             var plane = new Plane(surface.forward, surface.position);
-            if (!setup.HasPointer || Vector3.Dot(setup.Pointer.direction, surface.forward) <= 0 ||
-                !plane.Raycast(setup.Pointer, out float distance)) return false;
+            if (!setup.HasPointer || !plane.Raycast(setup.Pointer, out float distance)) return false;
 
             point = surface.InverseTransformPoint(setup.Pointer.GetPoint(distance));
+            // From behind the window only its grip works. Pulling it turns the window back toward you.
+            if (Vector3.Dot(setup.Pointer.direction, surface.forward) < 0 &&
+                (surface != panel || !GripZone.Contains(point))) return false;
             if (aim is Vector2 previous && pointerLeft == setup.PointerLeft && Vector2.Distance(point, previous) < 75)
                 point = Vector2.Lerp(previous, point, 1 - Mathf.Exp(-28 * Time.unscaledDeltaTime));
             pointerLeft = setup.PointerLeft;
@@ -369,7 +371,7 @@ namespace toio.Playground
             return over;
         }
 
-        public bool Point(ToioMRSetup setup, out Vector3 hit)
+        public bool Point(ToioMRSetup setup, bool allowAim, out Vector3 hit)
         {
             hit = default;
             TouchNormal = default;
@@ -393,7 +395,7 @@ namespace toio.Playground
                     pinch = (pointerLeft ? setup.LeftHand : setup.RightHand)?.down == true;
                     aim = null;
                 }
-                else if (!Aim(setup, surface, out local))
+                else if (!allowAim || !Aim(setup, surface, out local))
                 {
                     CancelInteraction();
                     return false;
