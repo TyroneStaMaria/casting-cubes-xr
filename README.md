@@ -1,4 +1,4 @@
-# ToioQuestXR
+# casting-cubes-xr
 
 A single-user toio playground for Meta Quest 3 and 3S. Open this folder in Unity **6000.3.30f1**. The SDK is already imported. Unity needs Git to fetch the pinned UniTask package on a fresh machine.
 

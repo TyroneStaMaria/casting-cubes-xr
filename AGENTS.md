@@ -1,4 +1,4 @@
-# ToioQuestXR
+# casting-cubes-xr
 
 - All Quest interactions use tracked hands only. Do not add controller input, controller fallbacks, or controller prompts.
 - Keep mouse and keyboard controls confined to desktop simulation.
