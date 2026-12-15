@@ -10,6 +10,7 @@ namespace toio.Playground
     {
         ToioMRSetup setup;
         OVRHand left, right;
+        MaterialPropertyBlock fistTint;
         bool useLeft;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -28,6 +29,10 @@ namespace toio.Playground
             root.SetActive(false);
             var quest = root.AddComponent<ToioQuest>();
             quest.setup = setup;
+            // BasicHandMaterial's nearly black UV map masks Meta/Lit's base color.
+            quest.fistTint = new MaterialPropertyBlock();
+            quest.fistTint.SetTexture("_BaseMap", Texture2D.whiteTexture);
+            quest.fistTint.SetColor("_BaseColor", new Color32(83, 180, 151, 255));
             var cameraRig = Instantiate(setup.cameraRigPrefab, root.transform);
             var rig = cameraRig.GetComponent<OVRCameraRig>();
             var manager = cameraRig.GetComponent<OVRManager>();
@@ -74,18 +79,28 @@ namespace toio.Playground
             setup.SubmitPointer(pointer.ray, pointer.held, pointer.tip, useLeft);
         }
 
-        static (Ray ray, bool held, Vector3 tip)? ReadHand(OVRHand hand, ref ToioMRSetup.HandContact? contact)
+        (Ray ray, bool held, Vector3 tip)? ReadHand(OVRHand hand, ref ToioMRSetup.HandContact? contact)
         {
-            bool wasOpen = contact is { pinching: false, fist: false };
-            bool wasPinching = contact?.pinching == true;
             bool wasFist = contact?.fist == true;
-            contact = null;
+            contact = ReadContact(hand, contact);
+            bool fist = contact?.fist == true;
+            if (fist != wasFist)
+                hand.GetComponent<SkinnedMeshRenderer>().SetPropertyBlock(fist ? fistTint : null);
+
+            if (!contact.HasValue || !hand.IsPointerPoseValid) return null;
+            var pose = hand.PointerPose;
+            return (new Ray(pose.position, pose.forward), contact.Value.pinching, contact.Value.tip);
+        }
+
+        static ToioMRSetup.HandContact? ReadContact(OVRHand hand, ToioMRSetup.HandContact? previous)
+        {
             if (!hand.IsTracked || !hand.IsDataValid || hand.IsSystemGestureInProgress) return null;
 
             var skeleton = hand.GetComponent<OVRSkeleton>();
             var type = skeleton.GetSkeletonType();
             bool openXR = type == OVRSkeleton.SkeletonType.XRHandLeft || type == OVRSkeleton.SkeletonType.XRHandRight;
-            if (!skeleton.IsDataValid || skeleton.Bones.Count <= (int)(openXR ? Bone.XRHand_LittleTip : Bone.Hand_PinkyTip))
+            if (!skeleton.IsInitialized || !skeleton.IsDataValid ||
+                skeleton.Bones.Count <= (int)(openXR ? Bone.XRHand_LittleTip : Bone.Hand_PinkyTip))
                 return null;
             Vector3 Joint(Bone xr, Bone legacy) => skeleton.Bones[(int)(openXR ? xr : legacy)].Transform.position;
             var tip = Joint(Bone.XRHand_IndexTip, Bone.Hand_IndexTip);
@@ -95,28 +110,39 @@ namespace toio.Playground
             float palmLength = Vector3.Distance(wrist, knuckle);
             if (palmLength < .001f) return null;
 
-            // A fist can also register as a pinch. Require all four fingers to curl toward the wrist.
-            float reach = palmLength * (wasFist ? 1.3f : 1.1f);
-            bool Curled(Vector3 finger) => Vector3.Distance(finger, wrist) < reach;
-            bool fist = Curled(tip) && Curled(Joint(Bone.XRHand_MiddleTip, Bone.Hand_MiddleTip))
-                && Curled(Joint(Bone.XRHand_RingTip, Bone.Hand_RingTip))
-                && Curled(Joint(Bone.XRHand_LittleTip, Bone.Hand_PinkyTip));
-            bool held = !fist && hand.GetFingerIsPinching(OVRHand.HandFinger.Index);
-            // A wider release threshold keeps a close grab stable when the aim pose drops out.
-            bool pinching = !fist && (held || Vector3.Distance(tip, thumbTip) < (wasPinching ? .035f : .022f));
-            contact = new ToioMRSetup.HandContact
+            // From above the tips disappear under the palm. Measure whether the middle
+            // phalanges turn back toward the wrist, allowing one unreliable finger.
+            bool wasFist = previous?.fist == true;
+            var forward = (knuckle - wrist) / palmLength;
+            bool Curled(Vector3 middle, Vector3 distal) =>
+                Vector3.Dot((distal - middle).normalized, forward) < (wasFist ? .25f : -.35f);
+            bool indexCurled = Curled(Joint(Bone.XRHand_IndexIntermediate, Bone.Hand_Index2),
+                Joint(Bone.XRHand_IndexDistal, Bone.Hand_Index3));
+            int curled = indexCurled ? 1 : 0;
+            if (Curled(Joint(Bone.XRHand_MiddleIntermediate, Bone.Hand_Middle2),
+                Joint(Bone.XRHand_MiddleDistal, Bone.Hand_Middle3))) curled++;
+            if (Curled(Joint(Bone.XRHand_RingIntermediate, Bone.Hand_Ring2),
+                Joint(Bone.XRHand_RingDistal, Bone.Hand_Ring3))) curled++;
+            if (Curled(Joint(Bone.XRHand_LittleIntermediate, Bone.Hand_Pinky2),
+                Joint(Bone.XRHand_LittleDistal, Bone.Hand_Pinky3))) curled++;
+
+            // OVR can report a pinch inside a fist. A lasso pinch reaches beyond the knuckles.
+            bool pinch = hand.GetFingerIsPinching(OVRHand.HandFinger.Index) ||
+                Vector3.Distance(tip, thumbTip) < (previous?.pinching == true ? .035f : .022f);
+            var indexBase = Joint(Bone.XRHand_IndexProximal, Bone.Hand_Index1);
+            float reach = Vector3.Dot(tip - indexBase, forward) / palmLength;
+            bool lassoPinch = pinch && (!indexCurled || reach >= (wasFist ? .3f : .12f));
+            bool fist = !lassoPinch && (wasFist ? curled >= 2 : curled >= 3 && reach < .4f);
+            bool pinching = !fist && pinch;
+            return new ToioMRSetup.HandContact
             {
                 point = (tip + thumbTip) * .5f,
                 tip = tip,
                 palm = (wrist + knuckle) * .5f,
                 fist = fist,
                 pinching = pinching,
-                down = pinching && wasOpen
+                down = pinching && previous is { pinching: false, fist: false }
             };
-
-            if (!hand.IsPointerPoseValid) return null;
-            var pose = hand.PointerPose;
-            return (new Ray(pose.position, pose.forward), pinching, tip);
         }
     }
 }

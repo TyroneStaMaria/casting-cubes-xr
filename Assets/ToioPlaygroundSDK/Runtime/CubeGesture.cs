@@ -12,6 +12,7 @@ namespace toio.Playground
         readonly ToioActor[] actors;
         readonly Action<string> notify;
         bool left, leftReady, rightReady;
+        float openSince;
         Vector2 anchor;
 
         public readonly List<Vector2> Lasso = new();
@@ -109,11 +110,16 @@ namespace toio.Playground
             }
 
             var hand = contact.Value;
-            if (Dragging && hand.pinching)
+            if (hand.fist || hand.pinching) openSince = -1f;
+            if (Dragging && !hand.fist)
             {
-                // Keep the preview while the fingers uncurl. Only an open hand sends it.
-                hit = board.MatToWorld(anchor + Offset);
-                return true;
+                // Keep the last target through a pinch or a brief false open from occlusion.
+                if (!hand.pinching && openSince < 0) openSince = Time.unscaledTime;
+                if (hand.pinching || Time.unscaledTime - openSince < .06f)
+                {
+                    hit = board.MatToWorld(anchor + Offset);
+                    return true;
+                }
             }
             // A brief pinch can precede a fist, but curling mid-loop must not drag the old selection.
             if (hand.fist && (Lasso.Count > 3 || HasLoop()))
