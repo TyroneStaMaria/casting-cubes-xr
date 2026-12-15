@@ -10,6 +10,7 @@ namespace toio.Playground
         readonly ToioBoard board;
         readonly LineRenderer beam, cursor, outline, lasso;
         readonly LineRenderer[] corners = new LineRenderer[4];
+        readonly LineRenderer[] stems = new LineRenderer[4], hoops = new LineRenderer[4];
         readonly MaterialPropertyBlock colors = new();
         readonly Transform handles, pivot;
         readonly List<(ToioActor actor, LineRenderer ring, LineRenderer guide,
@@ -39,7 +40,18 @@ namespace toio.Playground
             for (int i = 0; i < corners.Length; i++)
             {
                 corners[i] = Ring(handles, "Turn", MatPlacement.CornerRadius, .004f, PlaygroundPanel.Amber);
-                corners[i].transform.localPosition = outline.GetPosition(i);
+                var foot = outline.GetPosition(i);
+                corners[i].transform.localPosition = foot;
+                if (!ToioMRSetup.OnHeadset) continue;
+
+                var center = new Vector3(foot.x, MatPlacement.HandleHeight, foot.z);
+                corners[i].transform.localPosition = center;
+                hoops[i] = Ring(corners[i].transform, "Grip", MatPlacement.CornerRadius, .004f, PlaygroundPanel.Amber);
+                hoops[i].transform.localRotation = Quaternion.Euler(90, 0, 0);
+                stems[i] = Line(handles, "Corner stem", .0015f, PlaygroundPanel.Amber);
+                stems[i].positionCount = 2;
+                stems[i].SetPosition(0, foot);
+                stems[i].SetPosition(1, center - Vector3.up * MatPlacement.CornerRadius);
             }
             pivot = Ring(handles, "Rotation center", .008f, .0025f, Color.white).transform;
             var arrow = Line(handles, "Top edge", .003f, PlaygroundPanel.Mint);
@@ -98,10 +110,14 @@ namespace toio.Playground
                     {
                         bool opposite = placement.HeldCorner >= 0 && i == placement.OppositeCorner;
                         bool held = i == placement.HeldCorner || (opposite && placement.Turning);
-                        bool hover = i == placement.HoveredCorner && onBoard;
-                        corners[i].enabled = !moving || held || opposite;
-                        corners[i].widthMultiplier = held ? .007f : hover ? .006f : opposite ? .005f : .003f;
-                        Tint(corners[i], held ? PlaygroundPanel.Mint : hover ? Color.white : PlaygroundPanel.Amber);
+                        bool hover = placement.IsHovered(i) && onBoard;
+                        corners[i].enabled = hoops[i].enabled = stems[i].enabled = !moving || held || opposite;
+                        corners[i].widthMultiplier = hoops[i].widthMultiplier =
+                            held ? .007f : hover ? .006f : opposite ? .005f : .003f;
+                        var color = held ? PlaygroundPanel.Mint : hover ? Color.white : PlaygroundPanel.Amber;
+                        Tint(corners[i], color);
+                        Tint(hoops[i], color);
+                        Tint(stems[i], color);
                     }
                 }
                 foreach (var (actor, _, guide, _, _) in selections)
@@ -116,10 +132,14 @@ namespace toio.Playground
             cursor.enabled = show;
             if (show)
             {
+                // Follow the displayed handle even while the level preview is smoothing.
+                int corner = ToioMRSetup.OnHeadset && onBoard && placement != null
+                    ? (moving ? placement.HeldCorner : placement.HoveredCorner) : -1;
+                if (corner >= 0) hit = corners[corner].transform.position;
                 var normal = onBoard ? outline.transform.up : touching ? touchNormal : -setup.Pointer.direction;
                 cursor.transform.SetPositionAndRotation(hit + normal * .003f, onBoard ? outline.transform.rotation :
                     Quaternion.FromToRotation(Vector3.up, normal));
-                Tint(cursor, active ? PlaygroundPanel.Amber : Color.white);
+                Tint(cursor, !active ? Color.white : corner >= 0 ? PlaygroundPanel.Mint : PlaygroundPanel.Amber);
                 cursor.transform.localScale = Vector3.one * (active ? .6f : 1);
             }
             beam.enabled = setup.HasPointer && ToioMRSetup.OnHeadset && !touching && !(placement != null && onBoard);

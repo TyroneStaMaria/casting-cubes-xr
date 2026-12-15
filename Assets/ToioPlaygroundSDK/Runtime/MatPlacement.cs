@@ -8,7 +8,17 @@ namespace toio.Playground
         public const float CornerRadius = .045f;
         public const float CubeRadius = .032f;
         const float GrabReach = .08f;
-        const float CornerReach = .30f;
+        public const float HandleHeight = .145f;
+        const float HandleReach = .105f;
+
+        struct PinchWindow
+        {
+            public int corner;
+            public float until;
+        }
+
+        PinchWindow leftWindow, rightWindow;
+        int lastGrabFrame;
 
         readonly ToioBoard board;
         readonly ToioActor[] actors;
@@ -21,6 +31,8 @@ namespace toio.Playground
         public bool Dragging { get; private set; }
         public int HeldCorner { get; private set; } = -1;
         public int HoveredCorner { get; private set; } = -1;
+        int secondHover = -1;
+        public bool IsHovered(int corner) => corner == HoveredCorner || corner == secondHover;
         public int OppositeCorner => (HeldCorner + 2) % 4;
         public bool Turning { get; private set; }
         public bool SettingCenter { get; set; }
@@ -76,21 +88,51 @@ namespace toio.Playground
 
         public void Release()
         {
+            leftWindow = rightWindow = default;
             Dragging = Turning = false;
-            HeldCorner = HoveredCorner = -1;
+            HeldCorner = HoveredCorner = secondHover = -1;
+        }
+
+        // Quest reports down only after a tracked open hand. Allow a near miss to
+        // settle into that same handle, never a held pinch arriving from elsewhere.
+        bool TryPinch(ToioMRSetup.HandContact? contact, ref PinchWindow window, out int corner)
+        {
+            corner = -1;
+            if (contact is not { pinching: true } hand)
+            {
+                window = default;
+                return false;
+            }
+            if (hand.down)
+            {
+                window = default;
+                if (CanGrab(hand.point, out corner)) return true;
+                int nearby = Corner(Local(hand.point), .035f);
+                if (nearby >= 0)
+                    window = new PinchWindow { corner = nearby, until = Time.unscaledTime + .15f };
+                return false;
+            }
+            if (window.until <= Time.unscaledTime || !CanGrab(hand.point, out corner) || corner != window.corner)
+                return false;
+            window = default;
+            return true;
         }
 
         public bool Grab(ToioMRSetup setup, out Vector3 hit)
         {
             hit = default;
-            HoveredCorner = -1;
+            HoveredCorner = secondHover = -1;
+            // Menu interaction and center measurement can skip Grab entirely.
+            if (lastGrabFrame != Time.frameCount - 1) leftWindow = rightWindow = default;
+            lastGrabFrame = Time.frameCount;
+            bool left = TryPinch(setup.LeftHand, ref leftWindow, out int leftCorner);
+            bool right = TryPinch(setup.RightHand, ref rightWindow, out int rightCorner);
             if (!Dragging)
             {
-                if (setup.LeftHand is { down: true } left && BeginGrab(left.point))
-                    grabbedLeft = true;
-                else if (setup.RightHand is { down: true } right && BeginGrab(right.point))
-                    grabbedLeft = false;
-                else return false;
+                if (!left && !right) return false;
+                grabbedLeft = left && (leftCorner >= 0 || !right || rightCorner < 0);
+                BeginGrab((grabbedLeft ? setup.LeftHand : setup.RightHand).Value.point,
+                          grabbedLeft ? leftCorner : rightCorner);
             }
 
             var hand = grabbedLeft ? setup.LeftHand : setup.RightHand;
@@ -108,7 +150,7 @@ namespace toio.Playground
                     && corner == OppositeCorner)
                 {
                     if (!second.pinching && !second.fist) HoveredCorner = corner;
-                    if (second.down)
+                    if (grabbedLeft ? right : left)
                     {
                         // Rebase at the displayed pose, including any lag from smoothing.
                         initialDiagonal = Project(second.point) - hit;
@@ -161,10 +203,16 @@ namespace toio.Playground
         Vector3 Local(Vector3 point) => Quaternion.Inverse(Preview.rotation) * (point - Preview.position);
 
         // Match the clockwise outline indices, starting at the bottom left.
-        int Corner(Vector3 local)
+        int Corner(Vector3 local, float margin = 0)
         {
             var edge = new Vector2(Mathf.Abs(local.x), Mathf.Abs(local.z)) - board.SizeMeters * .5f;
-            if (edge.magnitude > CornerRadius + .01f) return -1;
+            // A vertical capsule around the raised grip widens the reach above
+            // the table. Retain the small footprint for grabs at the mat itself.
+            float dy = Mathf.Max(0, Mathf.Abs(local.y - HandleHeight) - .055f);
+            float reach = HandleReach + margin;
+            bool raised = ToioMRSetup.OnHeadset && edge.sqrMagnitude + dy * dy <= reach * reach;
+            if (!raised && (edge.magnitude > CornerRadius + .01f || Mathf.Abs(local.y) > GrabReach))
+                return -1;
             return local.x < 0 ? (local.z < 0 ? 0 : 1) : (local.z > 0 ? 2 : 3);
         }
 
@@ -174,21 +222,19 @@ namespace toio.Playground
             return Mathf.Abs(local.x) <= half.x && Mathf.Abs(local.z) <= half.y;
         }
 
-        bool BeginGrab(Vector3 point)
+        void BeginGrab(Vector3 point, int corner)
         {
-            if (!CanGrab(point, out int corner)) return false;
             grab = Project(point);
             HeldCorner = corner;
             if (HeldCorner < 0) PickPivot(Local(grab));
             start = Preview;
             Dragging = true;
-            return true;
         }
 
         public bool Hover(ToioMRSetup setup, out Vector3 hit)
         {
             hit = default;
-            HoveredCorner = -1;
+            HoveredCorner = secondHover = -1;
             bool found = false;
             if (setup.LeftHand is { pinching: false, fist: false } left && CanGrab(left.point, out int leftCorner))
             {
@@ -196,10 +242,15 @@ namespace toio.Playground
                 HoveredCorner = leftCorner;
                 found = true;
             }
-            if (HoveredCorner < 0 && setup.RightHand is { pinching: false, fist: false } right && CanGrab(right.point, out int rightCorner))
+            if (setup.RightHand is { pinching: false, fist: false } right && CanGrab(right.point, out int rightCorner))
             {
-                hit = Project(right.point);
-                HoveredCorner = rightCorner;
+                if (HoveredCorner >= 0)
+                    secondHover = rightCorner;
+                else
+                {
+                    hit = Project(right.point);
+                    HoveredCorner = rightCorner;
+                }
                 found = true;
             }
             return found;
@@ -209,8 +260,7 @@ namespace toio.Playground
         {
             var local = Local(point);
             corner = Corner(local);
-            if (local.y < -GrabReach) return false;
-            return corner >= 0 ? local.y <= CornerReach : local.y <= GrabReach && Inside(local);
+            return corner >= 0 || (Mathf.Abs(local.y) <= GrabReach && Inside(local));
         }
 
         // Desktop uses a single mouse for both gestures.
@@ -222,8 +272,9 @@ namespace toio.Playground
             hit = ray.GetPoint(distance);
             if (!Dragging)
             {
-                if (!down) return CanGrab(hit, out _);
-                if (!BeginGrab(hit)) return false;
+                if (!CanGrab(hit, out int corner)) return false;
+                if (!down) return true;
+                BeginGrab(hit, corner);
                 Turning = HeldCorner >= 0;
             }
 
