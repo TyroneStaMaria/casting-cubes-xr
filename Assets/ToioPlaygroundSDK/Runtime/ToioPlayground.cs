@@ -65,7 +65,7 @@ namespace toio.Playground
             {
                 panel.Section("01     MOVE THE MAT");
                 panel.Note(ToioMRSetup.OnHeadset
-                    ? "Pinch and slide the mat. Hold opposite gold corners to move and turn with both hands."
+                    ? "Pinch a floating gold handle to slide the mat. Hold opposite handles to move and turn."
                     : "Drag inside to move. Drag a gold corner to rotate. The arrow marks the top edge.");
                 if (ToioMRSetup.OnHeadset)
                 {
@@ -252,7 +252,7 @@ namespace toio.Playground
                 nextStatus = Time.unscaledTime + .1f;
                 string status = recorder.IsReplaying ? "Playback   /   motors disconnected" : manager.Status;
                 if (recorder.IsRecording) status = "Recording   /   " + status;
-                panel.SetText(status, Hint(), feedbackUntil > Time.unscaledTime ? feedback : null);
+                panel.SetText(status, Hint(), feedbackUntil > Time.unscaledTime ? feedback : null, Board);
             }
         }
 
@@ -271,7 +271,7 @@ namespace toio.Playground
                 }
                 if (placement.CubePinned) return "Turn around the white ring. Drag empty space to reset the pivot.";
                 return ToioMRSetup.OnHeadset
-                    ? "Hover up to 30 cm above a corner. Pinch when the ring turns white."
+                    ? "Reach for a handle above the table. Pinch when it turns white."
                     : "Drag with the left mouse button. The white ring marks the rotation center.";
             }
             if (setupPage)
@@ -284,7 +284,7 @@ namespace toio.Playground
                         : $"Click the top {side} corner of the mat.";
                 }
                 if (!string.IsNullOrEmpty(setup.Status)) return setup.Status;
-                return ToioMRSetup.OnHeadset ? "Tap or point and pinch. Pinch the bar below to move this menu."
+                return ToioMRSetup.OnHeadset ? "Tap or point and pinch to choose an alignment method."
                     : "Choose an alignment method for your Position ID mat.";
             }
             if (recorder.IsReplaying) return "Showing recorded poses. Connect again after replay.";
@@ -312,10 +312,12 @@ namespace toio.Playground
             // An idle aiming ray can cross the menu while the other hand works on the mat.
             if (headset && !usingMenu)
             {
-                if (placement is { SettingCenter: false } && placement.Grab(setup, out var grab))
+                if (placement is { SettingCenter: false } &&
+                    (placement.Grab(setup, out var grab) || placement.Hover(setup, out grab)) &&
+                    (!overMenu || placement.Dragging || placement.HoveredCorner >= 0))
                 {
-                    if (overMenu) panel.CancelInteraction();
-                    ink.Pointer(setup, grab, true, true, placement, active: true);
+                    if (overMenu && placement.Dragging) panel.CancelInteraction();
+                    ink.Pointer(setup, grab, true, true, placement, active: placement.Dragging);
                     return;
                 }
                 if (Playing && !editingBlocks && gesture.Update(setup, out var point))
@@ -345,9 +347,7 @@ namespace toio.Playground
 
             if (placement != null)
             {
-                bool overMat = headset
-                    ? placement.Hover(setup, out hit)
-                    : setup.HasPointer && placement.Point(setup.Pointer, setup.Pressed, out hit);
+                bool overMat = !headset && setup.HasPointer && placement.Point(setup.Pointer, setup.Pressed, out hit);
                 ink.Pointer(setup, hit, overMat, overMat, placement, active: placement.Dragging);
                 return;
             }
