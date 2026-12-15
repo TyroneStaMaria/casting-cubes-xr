@@ -59,10 +59,35 @@ namespace toio.Playground
             if (!ready) return false;
             ready = false;
             var h = hand.Value;
-            var local = board.transform.InverseTransformPoint(h.fist ? h.palm : h.tip);
+            return NearMat(h.fist ? h.palm : h.tip);
+        }
+
+        bool NearMat(Vector3 point)
+        {
+            var local = board.transform.InverseTransformPoint(point);
             var half = board.SizeMeters * .5f;
             return local.y >= -.025f && local.y <= .12f &&
                    Mathf.Abs(local.x) <= half.x + .025f && Mathf.Abs(local.z) <= half.y + .025f;
+        }
+
+        public bool Hover(ToioMRSetup setup, out Vector3 hit)
+        {
+            hit = default;
+            if (Active) return false;
+            if (leftReady && setup.LeftHand is { pinching: false, fist: false } l && NearMat(l.tip))
+                hit = board.MatToWorld(board.WorldToMat(l.tip));
+            else if (rightReady && setup.RightHand is { pinching: false, fist: false } r && NearMat(r.tip))
+                hit = board.MatToWorld(board.WorldToMat(r.tip));
+            else return false;
+            return true;
+        }
+
+        public void UpdateDesktop(Vector3 hit, bool lassoHeld, bool dragHeld)
+        {
+            var dots = board.WorldToMat(hit);
+            // Keep the first button in control until it is released.
+            if (Dragging || (Lasso.Count == 0 && dragHeld && !lassoHeld)) Drag(dots, dragHeld);
+            else Trace(dots, lassoHeld);
         }
 
         public bool Update(ToioMRSetup setup, out Vector3 hit)
@@ -94,12 +119,7 @@ namespace toio.Playground
             var dots = board.WorldToMat(hand.fist ? hand.palm : hand.tip);
             hit = board.MatToWorld(dots);
             if (Dragging || hand.fist) Drag(dots, hand.fist);
-            else if (hand.pinching)
-            {
-                if (Lasso.Count == 0 || Vector2.Distance(dots, Lasso[^1]) >= 2) Lasso.Add(dots);
-            }
-            else if (HasLoop()) Select(actor => Inside(actor.MatPosition));
-            else Cancel();
+            else Trace(dots, hand.pinching);
 
             // The release frame itself counts as showing an open hand.
             if (!hand.pinching && !hand.fist)
@@ -110,7 +130,17 @@ namespace toio.Playground
             return true;
         }
 
-        bool HasLoop()
+        void Trace(Vector2 dots, bool held)
+        {
+            if (held)
+            {
+                if (Lasso.Count == 0 || Vector2.Distance(dots, Lasso[^1]) >= 2) Lasso.Add(dots);
+            }
+            else if (HasLoop()) Select(actor => Inside(actor.MatPosition));
+            else Cancel();
+        }
+
+        public bool HasLoop()
         {
             // Ignore taps and straight strokes. Opposite lobes of a crossed loop must not cancel.
             float twiceArea = 0;
@@ -123,8 +153,9 @@ namespace toio.Playground
             return twiceArea >= 256;
         }
 
-        bool Inside(Vector2 point)
+        public bool Inside(Vector2 point)
         {
+            if (Lasso.Count < 3) return false;
             // Count crossings of a ray to the right, including the closing edge and its ink.
             bool inside = false;
             var a = Lasso[^1];
@@ -146,7 +177,7 @@ namespace toio.Playground
             if (Selected.Count == 0)
             {
                 Cancel();
-                notify("Pinch and trace around the cubes first.");
+                notify("Trace around the cubes first.");
                 return;
             }
             foreach (var actor in actors)

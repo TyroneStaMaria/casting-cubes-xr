@@ -8,11 +8,10 @@ namespace toio.Playground
     {
         readonly Material material;
         readonly ToioBoard board;
-        readonly LineRenderer beam, cursor, outline, trail, lasso, drawArea;
+        readonly LineRenderer beam, cursor, outline, lasso;
         readonly LineRenderer[] corners = new LineRenderer[4];
         readonly MaterialPropertyBlock colors = new();
         readonly Transform handles, pivot;
-        Vector2[] lastRoute = System.Array.Empty<Vector2>();
         readonly List<(ToioActor actor, LineRenderer ring, LineRenderer guide,
                        LineRenderer target, LineRenderer drag)> selections = new();
 
@@ -25,12 +24,6 @@ namespace toio.Playground
             // The board is inactive until the first alignment. Its preview must still be visible.
             outline = Line(root, "Mat bounds", .002f, PlaygroundPanel.Mint);
             outline.loop = true;
-            trail = Line(board.transform, "Drawn route", .003f, PlaygroundPanel.Amber);
-            trail.numCapVertices = 4;
-            drawArea = Line(board.transform, "Drawing area", .001f, PlaygroundPanel.Amber);
-            drawArea.transform.localPosition = Vector3.up * .001f;
-            drawArea.loop = true;
-            drawArea.enabled = false;
             lasso = Line(board.transform, "Selection lasso", .003f, PlaygroundPanel.Mint);
             lasso.loop = true;
             lasso.transform.localPosition = Vector3.up * .004f;
@@ -88,7 +81,7 @@ namespace toio.Playground
         }
 
         public void Pointer(ToioMRSetup setup, Vector3 hit, bool show, bool onBoard, MatPlacement placement,
-                            Vector3 touchNormal = default, bool writing = false)
+                            Vector3 touchNormal = default, bool active = false)
         {
             outline.enabled = setup.IsAligned || placement != null;
             if (handles.gameObject.activeSelf != (placement != null)) handles.gameObject.SetActive(placement != null);
@@ -122,8 +115,8 @@ namespace toio.Playground
                 var normal = onBoard ? outline.transform.up : touching ? touchNormal : -setup.Pointer.direction;
                 cursor.transform.SetPositionAndRotation(hit + normal * .003f, onBoard ? outline.transform.rotation :
                     Quaternion.FromToRotation(Vector3.up, normal));
-                Tint(cursor, writing ? PlaygroundPanel.Amber : Color.white);
-                cursor.transform.localScale = Vector3.one * (writing ? .6f : 1);
+                Tint(cursor, active ? PlaygroundPanel.Amber : Color.white);
+                cursor.transform.localScale = Vector3.one * (active ? .6f : 1);
             }
             beam.enabled = setup.HasPointer && ToioMRSetup.OnHeadset && !touching && !(placement != null && onBoard);
             if (!beam.enabled) return;
@@ -131,34 +124,6 @@ namespace toio.Playground
             beam.positionCount = 2;
             beam.SetPosition(0, setup.Pointer.origin);
             beam.SetPosition(1, show ? hit : setup.Pointer.GetPoint(.65f));
-        }
-
-        public void ShowDrawArea(bool show)
-        {
-            drawArea.enabled = show;
-            if (!show) return;
-            var r = board.PlayableRect;
-            drawArea.positionCount = 4;
-            drawArea.SetPosition(0, board.MatToLocal(r.min));
-            drawArea.SetPosition(1, board.MatToLocal(new Vector2(r.xMax, r.yMin)));
-            drawArea.SetPosition(2, board.MatToLocal(r.max));
-            drawArea.SetPosition(3, board.MatToLocal(new Vector2(r.xMin, r.yMax)));
-        }
-
-        public void DrawPoint(int index, Vector2 dots)
-        {
-            trail.positionCount = index + 1;
-            trail.SetPosition(index, board.MatToLocal(dots) + Vector3.up * .003f);
-        }
-
-        public void RestoreRoute() => Route(lastRoute);
-
-        public void Route(Vector2[] dots)
-        {
-            lastRoute = dots;
-            trail.positionCount = dots.Length;
-            for (int i = 0; i < dots.Length; i++)
-                trail.SetPosition(i, board.MatToLocal(dots[i]) + Vector3.up * .003f);
         }
 
         public void MarkActor(ToioActor actor)
@@ -173,9 +138,11 @@ namespace toio.Playground
             selections.Add((actor, ring, guide, target, drag));
         }
 
-        public void Destination(ToioActor actor, bool together, bool aligned, CubeGesture gesture)
+        public void Destination(CubeGesture gesture, bool aligned)
         {
-            int count = gesture?.Lasso.Count ?? 0;
+            int count = aligned && gesture != null ? gesture.Lasso.Count : 0;
+            bool valid = count > 0 && gesture.HasLoop();
+            if (count > 0) Tint(lasso, valid ? PlaygroundPanel.Mint : PlaygroundPanel.Amber);
             int previous = lasso.positionCount;
             if (previous != count)
             {
@@ -187,11 +154,12 @@ namespace toio.Playground
             foreach (var (rover, ring, _, target, drag) in selections)
             {
                 Vector2 start = default;
-                bool selected = gesture != null ? gesture.Selected.TryGetValue(rover, out start) : together || rover == actor;
-                ring.enabled = aligned && rover.IsTracked && selected;
-                drag.enabled = ring.enabled && gesture?.Dragging == true;
-                bool showTarget = gesture != null ? selected : rover == actor;
-                target.enabled = drag.enabled || (aligned && showTarget && rover.Movement.IsMoving);
+                bool selected = aligned && gesture != null && gesture.Selected.TryGetValue(rover, out start);
+                bool candidate = valid && rover.CanMove && gesture.Inside(rover.MatPosition);
+                ring.enabled = rover.IsTracked && (valid ? candidate : selected);
+                if (ring.enabled) Tint(ring, candidate ? PlaygroundPanel.Mint : rover.color);
+                drag.enabled = ring.enabled && gesture.Dragging;
+                target.enabled = drag.enabled || (selected && rover.Movement.IsMoving);
                 if (!target.enabled) continue;
 
                 var dots = drag.enabled ? start + gesture.Offset : rover.Movement.Target;
