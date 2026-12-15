@@ -84,6 +84,9 @@ namespace toio.Playground
                             Vector3 touchNormal = default, bool active = false)
         {
             outline.enabled = setup.IsAligned || placement != null;
+            bool moving = ToioMRSetup.OnHeadset && placement is { Dragging: true };
+            outline.widthMultiplier = moving ? .004f : .002f;
+            Tint(outline, moving ? Color.white : PlaygroundPanel.Mint);
             if (handles.gameObject.activeSelf != (placement != null)) handles.gameObject.SetActive(placement != null);
             if (placement != null)
             {
@@ -93,11 +96,12 @@ namespace toio.Playground
                 {
                     for (int i = 0; i < corners.Length; i++)
                     {
-                        bool held = i == placement.HeldCorner || placement.Turning;
-                        bool waiting = placement.HeldCorner >= 0 && i == placement.OppositeCorner;
-                        corners[i].enabled = placement.HeldCorner < 0 || i == placement.HeldCorner || waiting;
-                        corners[i].widthMultiplier = waiting && !held ? .007f : .004f;
-                        Tint(corners[i], held ? PlaygroundPanel.Mint : PlaygroundPanel.Amber);
+                        bool opposite = placement.HeldCorner >= 0 && i == placement.OppositeCorner;
+                        bool held = i == placement.HeldCorner || (opposite && placement.Turning);
+                        bool hover = i == placement.HoveredCorner && onBoard;
+                        corners[i].enabled = !moving || held || opposite;
+                        corners[i].widthMultiplier = held ? .007f : hover ? .006f : opposite ? .005f : .003f;
+                        Tint(corners[i], held ? PlaygroundPanel.Mint : hover ? Color.white : PlaygroundPanel.Amber);
                     }
                 }
                 foreach (var (actor, _, guide, _, _) in selections)
