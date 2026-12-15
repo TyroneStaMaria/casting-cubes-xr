@@ -115,7 +115,6 @@ namespace toio.Playground.Editor
         {
             var mat = board.Rect;
             if (mat.width <= 0 || mat.height <= 0) return;
-            GUILayout.Label("Click the board to move the selected role");
             var area = GUILayoutUtility.GetAspectRect((float)mat.width / mat.height);
             EditorGUI.DrawRect(area, new Color(0.14f, 0.16f, 0.19f));
             foreach (var actor in actors)
@@ -127,14 +126,6 @@ namespace toio.Playground.Editor
                 EditorGUI.DrawRect(new Rect(point - Vector2.one * radius, Vector2.one * (2 * radius)), actor.color);
                 GUI.Label(new Rect(point + Vector2.right * 8, new Vector2(100, 20)), actor.role);
             }
-
-            var e = Event.current;
-            if (e.type != EventType.MouseDown || e.button != 0 || !area.Contains(e.mousePosition)) return;
-            if (!current || !current.IsConnected || !current.IsTracked || recorder.IsReplaying) return;
-            Vector2 dots = (Vector2)mat.min + (e.mousePosition - area.min) / area.size * (Vector2)mat.size;
-            var world = board.MatToWorld(dots);
-            if (board.TryGetTarget(world, out var target)) current.MoveTo(board.MatToWorld(target)).Forget();
-            e.Use();
         }
 
         void DrawRecording()

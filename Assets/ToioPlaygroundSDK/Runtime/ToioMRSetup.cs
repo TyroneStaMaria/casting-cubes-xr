@@ -19,7 +19,9 @@ namespace toio.Playground
         public Action SaveAnchor, LoadAnchor, ScanQr, ClearAnchor, ReleaseAnchor, CancelPendingAlignment;
         public bool IsAligned { get; private set; }
         public bool HasPointer { get; private set; }
+        public bool PointerLeft { get; private set; }
         public bool Held { get; private set; }
+        public bool Pressed { get; private set; }
         public Ray Pointer { get; private set; }
         public Vector3 Tip { get; private set; }
 
@@ -49,15 +51,26 @@ namespace toio.Playground
 
         void Update()
         {
-            if (OnHeadset || !ViewCamera || Mouse.current == null) return;
+            if (OnHeadset) return;
+            if (!ViewCamera || Mouse.current == null)
+            {
+                ClearPointer();
+                return;
+            }
             var ray = ViewCamera.ScreenPointToRay(Mouse.current.position.ReadValue());
             var plane = new Plane(board.transform.up, board.transform.position);
-            plane.Raycast(ray, out float distance);
+            if (!plane.Raycast(ray, out float distance))
+            {
+                ClearPointer();
+                return;
+            }
             SubmitPointer(ray, Mouse.current.leftButton.isPressed, ray.GetPoint(distance));
         }
 
-        public void SubmitPointer(Ray ray, bool held, Vector3 tip)
+        public void SubmitPointer(Ray ray, bool held, Vector3 tip, bool left = false)
         {
+            Pressed = OnHeadset ? (left ? LeftHand : RightHand)?.down == true : held && !Held;
+            PointerLeft = left;
             Pointer = ray;
             Tip = tip;
             Held = held;
@@ -67,7 +80,7 @@ namespace toio.Playground
         public void ClearPointer()
         {
             HasPointer = false;
-            Held = false;
+            Held = Pressed = false;
         }
 
         public void ApplyPose(Pose pose)

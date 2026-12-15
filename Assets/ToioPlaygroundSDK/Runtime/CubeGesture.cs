@@ -62,7 +62,7 @@ namespace toio.Playground
             return NearMat(h.fist ? h.palm : h.tip);
         }
 
-        bool NearMat(Vector3 point)
+        public bool NearMat(Vector3 point)
         {
             var local = board.transform.InverseTransformPoint(point);
             var half = board.SizeMeters * .5f;

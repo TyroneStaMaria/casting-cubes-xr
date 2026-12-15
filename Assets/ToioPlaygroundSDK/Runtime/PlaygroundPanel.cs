@@ -31,6 +31,7 @@ namespace toio.Playground
         bool leftReady, rightReady, pointerLeft;
         Vector2 grabPoint;
         Vector2? aim;
+        public bool Visible => panel.gameObject.activeSelf;
         public bool Dragging { get; private set; }
         public Vector3 TouchNormal { get; private set; }
         float aspect;

@@ -178,7 +178,6 @@ namespace toio.Playground.Editor
             var ink = Surface("Ink", Color.white);
             var sky = Surface("Lagoon", new Color32(0, 183, 202, 255));
             var orange = Surface("Tangerine", new Color32(255, 132, 65, 255));
-            var mint = Surface("Beacon", new Color32(38, 217, 137, 255));
             for (int i = 0; i < count; i++)
             {
                 var accent = i % 2 == 0 ? sky : orange;
@@ -225,26 +224,8 @@ namespace toio.Playground.Editor
             demo.setup = setup;
             demo.lineMaterial = ink;
             demo.blockPrefab = Block(dark, orange);
-            demo.group = root.AddComponent<ToioGroup>();
-            demo.group.actors = manager.actors;
             demo.recorder = root.AddComponent<ToioRecorder>();
             demo.recorder.manager = manager;
-            demo.route = Child("Example path", board.transform).AddComponent<ToioPath>();
-            demo.route.board = board;
-            demo.route.actor = manager.actors[0];
-            var r = board.PlayableRect;
-            demo.route.points = new[] { r.center, r.center + new Vector2(-r.width * .31f, -r.height * .30f),
-                r.center + new Vector2(r.width * .31f, -r.height * .30f) };
-            var zone = demo.checkpoint = Child("Checkpoint", board.transform).AddComponent<ToioTrigger>();
-            zone.manager = manager;
-            zone.radius = .032f;
-            zone.transform.position = board.MatToWorld(demo.route.points[^1]);
-            Part(zone.transform, "Outer pad", PrimitiveType.Cylinder, new Vector3(0, .001f, 0),
-                new Vector3(.064f, .0005f, .064f), mint);
-            Part(zone.transform, "Inset", PrimitiveType.Cylinder, new Vector3(0, .0018f, 0),
-                new Vector3(.053f, .00025f, .053f), dark);
-            Part(zone.transform, "Center", PrimitiveType.Cylinder, new Vector3(0, .0025f, 0),
-                new Vector3(.022f, .00025f, .022f), mint);
             AssetDatabase.SaveAssets();
             if (!EditorSceneManager.SaveScene(scene, ScenePath)) throw new IOException("Could not save " + ScenePath);
             Selection.activeObject = root;

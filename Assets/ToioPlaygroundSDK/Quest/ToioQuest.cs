@@ -71,11 +71,12 @@ namespace toio.Playground
             if (!r.HasValue || !l.HasValue) useLeft = l.HasValue;
             else if (l.Value.held != r.Value.held) useLeft = l.Value.held;
             var pointer = (useLeft ? l : r).Value;
-            setup.SubmitPointer(pointer.ray, pointer.held, pointer.tip);
+            setup.SubmitPointer(pointer.ray, pointer.held, pointer.tip, useLeft);
         }
 
         static (Ray ray, bool held, Vector3 tip)? ReadHand(OVRHand hand, ref ToioMRSetup.HandContact? contact)
         {
+            bool wasOpen = contact is { pinching: false, fist: false };
             bool wasPinching = contact?.pinching == true;
             bool wasFist = contact?.fist == true;
             contact = null;
@@ -110,12 +111,12 @@ namespace toio.Playground
                 palm = (wrist + knuckle) * .5f,
                 fist = fist,
                 pinching = pinching,
-                down = pinching && !wasPinching
+                down = pinching && wasOpen
             };
 
             if (!hand.IsPointerPoseValid) return null;
             var pose = hand.PointerPose;
-            return (new Ray(pose.position, pose.forward), held, tip);
+            return (new Ray(pose.position, pose.forward), pinching, tip);
         }
     }
 }
