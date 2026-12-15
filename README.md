@@ -26,12 +26,28 @@ The browser controls movement. It sends the mat and rover state to the backend u
 
 - Drag either rover to place it directly. Select a rover on the mat or in the **Rovers** panel.
 - Click the mat or enter X and Y to preview a destination. Press **Enter** or **Move** to start. The speed slider applies to both rovers.
-- Press **Space** or **Stop all** to interrupt motion. **Reset** restores both starting positions and the default speed.
-- **Copy state** copies the mat dimensions and both rover positions, headings, and statuses as JSON.
+- Press **Esc** or **Stop all** to interrupt motion or cancel a pending story turn. **Space** also works outside the story text field. **Reset** restores both starting positions and the default speed.
+- In **Rovers**, **Copy state** copies the mat dimensions and both rover positions, headings, and statuses as JSON.
 
-The mat uses the Unity scene’s dot coordinates. Destinations range from X 120 to 380 and Y 164 to 336. Headings increase clockwise from 0° pointing right. Moves follow straight lines and stop if another rover blocks the path. The simulator approximates cube clearance and speed.
+The mat uses the Unity scene’s dot coordinates. Destinations range from X 120 to 380 and Y 164 to 336. Headings increase clockwise from 0° pointing right. Manual destinations use straight paths. Story actions can also include turns and curves. The simulator checks the mat boundary and rover clearance throughout each move.
 
 Run `pnpm build:simulator` for a production build in `apps/simulator/dist/`. Run `pnpm typecheck` to check the workspace.
+
+### Storytelling
+
+Copy [apps/server/.env.example](apps/server/.env.example) to `apps/server/.env` and set `OPENAI_API_KEY`. The file is ignored by Git. The server defaults to `gpt-5.4-mini`. Set `OPENAI_MODEL` to use another [Responses API model with Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs/). Start or restart both apps with `pnpm dev`. The manual simulator works without a key.
+
+1. Open **Story**. Write as **Narrator**, **Rover 1**, or **Rover 2**. You can introduce names and roles in the opening scene.
+2. Drag either rover or use **Rovers** to move it and return to **Story**. You can send movement alone, text alone, or both. Wait for motion to finish, then choose **Send turn** or press **Enter**. **Shift+Enter** inserts a line break.
+3. The co-writer adds one beat. Dialogue appears over the speaker and in the transcript. The simulator plays any movement using the current speed and collision checks. You take the next turn. Taking manual control during a request cancels the reply and keeps your draft.
+
+**New story** clears the transcript and draft, leaving the rovers in place. **Reset** resets the mat and keeps the transcript. Reloading the page clears the session.
+
+Each turn uses four OpenAI calls. The **interpreter** combines the human's words with each moved rover's start and end positions. The **narrator** writes a story beat and a private cue. The **dialogue** and **movement** agents then work in parallel from that cue.
+
+The movement agent can choose one action per rover or leave either still. The browser combines straight travel, circular arcs and in-place rotation to perform solo actions and interactions between the two simulated rovers. Action names stay out of the controls and transcript. Dragging a rover, setting a destination or pressing **Stop all** interrupts the performance and discards the remaining motion.
+
+The browser sends the current mat, human contribution, opening exchange and up to nine subsequent recent exchanges. The backend passes this context to OpenAI with `store: false`. The turn design draws on [Toyteller's two-way link between text and movement](https://arxiv.org/pdf/2501.13284#page=5), [PlayWrite's interpretation of dialogue and motion](https://damassets.autodesk.net/content/dam/autodesk/www/pdfs/chi26c-sub5685-cam-i16.pdf#page=7), [PuppetLine's limited action vocabulary](https://hcirxiv.org/2026.iui.64/) and [CoStage's mapping of characters to robots](https://arkxlab.github.io/projects_collection/CoStage.html).
 
 ## Backend
 
@@ -42,6 +58,7 @@ The server listens on `127.0.0.1:3000` by default. Set the `HOST` and `PORT` env
 - [GET /health](http://127.0.0.1:3000/health) returns `{"status":"ok"}`.
 - `PUT /simulator/state` replaces the single in-memory snapshot with the same JSON shown by **Copy state**.
 - [GET /simulator/state](http://127.0.0.1:3000/simulator/state) returns the latest snapshot or `null` before the first update. Restarting the server clears the snapshot.
+- `POST /story/turn` accepts `{ history, human, state }` and returns `{ narration, dialogue, moves }`. The server keeps no transcript. If generation is unavailable, it returns a `503` with a message and the simulator keeps the draft.
 - [GET /openapi.json](http://127.0.0.1:3000/openapi.json) returns the OpenAPI specification generated from [the shared Effect HttpApi contract](libs/contracts/src/api.ts).
 
 Vite forwards browser requests under `/api/` to `http://127.0.0.1:3000/`, stripping the prefix. A separate static host needs the same proxy for connected mode.

@@ -1,14 +1,7 @@
-import { Api } from "@casting-cubes/contracts"
 import { Effect } from "effect"
-import { FetchHttpClient } from "effect/http"
-import { HttpApiClient } from "effect/http-api"
 import { useEffect, useEffectEvent, useState } from "react"
+import { client } from "./client"
 import { snapshot, type Rover } from "./simulation"
-
-const client = HttpApiClient.make(Api, { baseUrl: new URL("/api", window.location.origin) }).pipe(
-  Effect.provide(FetchHttpClient.layer),
-  Effect.runSync,
-)
 
 export function ServerStatus({ rovers }: { rovers: Rover[] }) {
   const [status, setStatus] = useState("Connecting")

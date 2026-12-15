@@ -1,21 +1,20 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import {
-  Check, Copy, CornerDownLeft, Grid2x2, MousePointer2, Move, Navigation,
-  RotateCcw, Square, Target,
+  BookOpen, Bot, Check, Copy, CornerDownLeft, Grid2x2, MousePointer2, Move, Navigation,
+  Plus, RotateCcw, Square, Target,
 } from "lucide-react"
 import { Playmat, RoverBody } from "./Playmat"
 import { ServerStatus } from "./ServerStatus"
+import { SpeechBubble, StoryPanel } from "./StoryPanel"
+import { useStory } from "./useStory"
 import {
-  advance, distance, initialRovers, limits, mat, occupied, onMat, snapshot, type Point, type Rover,
+  advance, initialRovers, limits, mat, occupied, onMat, snapshot, stopAll, type Point, type Rover,
 } from "./simulation"
 import "./style.css"
+import "./story.css"
 
 const defaultSpeed = 80
-
-function stopAll(rovers: Rover[]): Rover[] {
-  return rovers.map(r => r.status === "Moving" ? { ...r, status: "Stopped" } : r)
-}
 
 function RoverRow({ rover, selected, select }: {
   rover: Rover; selected: boolean; select: () => void
@@ -45,6 +44,8 @@ function App() {
   const [selection, select] = useState(1)
   const [speed, setSpeed] = useState(defaultSpeed)
   const [showGrid, setShowGrid] = useState(true)
+  const [showStory, setShowStory] = useState(true)
+  const story = useStory(rovers, setRovers)
   const [copyLabel, setCopyLabel] = useState("Copy state")
   const moveButton = useRef<HTMLButtonElement>(null)
   const selected = rovers.find(r => r.id === selection)!
@@ -53,7 +54,7 @@ function App() {
   const target = selected.target
   const valid = onMat(target)
   const taken = occupied(rovers, selection, target)
-  const atTarget = distance(selected, target) < 0.01
+  const atTarget = Math.round(selected.x) === target.x && Math.round(selected.y) === target.y
 
   useEffect(() => {
     if (!moving) return
@@ -68,32 +69,51 @@ function App() {
     return () => cancelAnimationFrame(frame)
   }, [moving, speed])
 
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.code === "Space" && moving) {
-        event.preventDefault()
-        setRovers(stopAll)
-      } else if (event.key === "Enter" && event.target === document.body && !event.repeat) {
-        moveButton.current?.click()
-      }
+  function stop() {
+    story.cancel()
+    setRovers(stopAll)
+  }
+
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    const editing = event.target instanceof HTMLTextAreaElement && !event.target.readOnly
+    const space = event.code === "Space" && !editing
+    if ((space || event.key === "Escape") && (moving || story.pending)) {
+      event.preventDefault()
+      stop()
+    } else if (event.key === "Enter" && event.target === document.body && !event.repeat) {
+      moveButton.current?.click()
     }
+  })
+
+  useEffect(() => {
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [moving])
+  }, [])
 
   function update(id: number, patch: Partial<Rover>) {
-    setRovers(current => current.map(r => r.id === id ? { ...r, ...patch } : r))
+    setRovers(current => {
+      const manual = current.some(r => r.motion) ? stopAll(current) : current
+      return manual.map(r => r.id === id ? { ...r, ...patch } : r)
+    })
   }
 
   function place(id: number, point: Point) {
-    if (!occupied(rovers, id, point)) update(id, { ...point, status: "Idle" })
+    if (occupied(rovers, id, point)) {
+      if (story.pending || rovers.some(r => r.motion)) stop()
+      return
+    }
+    story.recordMove(id)
+    update(id, { ...point, status: "Idle" })
   }
 
   function aim(point: Point) {
+    story.cancel()
+    setShowStory(false)
     update(selection, { target: point, status: "Idle" })
   }
 
   function reset() {
+    story.resetStage()
     setRovers(initialRovers())
     select(1)
     setSpeed(defaultSpeed)
@@ -120,8 +140,8 @@ function App() {
           <div className="actions">
             <ServerStatus rovers={rovers} />
             <button className="reset" onClick={reset}><RotateCcw />Reset</button>
-            <button className="stop" onClick={() => setRovers(stopAll)} aria-keyshortcuts="Space">
-              <Square fill="currentColor" />Stop all <kbd>Space</kbd>
+            <button className="stop" onClick={stop} aria-keyshortcuts="Space Escape">
+              <Square fill="currentColor" />Stop all <kbd>Esc</kbd>
             </button>
           </div>
         </div>
@@ -134,8 +154,11 @@ function App() {
               <Grid2x2 />Grid <span className="switch" />
             </button>
           </div>
-          <Playmat rovers={rovers} selected={selected} showGrid={showGrid} select={select}
-            place={place} aim={aim} />
+          <div className="stage">
+            <Playmat rovers={rovers} selected={selected} showGrid={showGrid} select={select}
+              showTarget={!showStory} place={place} aim={aim} />
+            {story.speech && <SpeechBubble line={story.speech} rovers={rovers} />}
+          </div>
           <div className="hints">
             <span><Move />Drag a rover to reposition</span>
             <span><MousePointer2 />Click the mat to set a destination</span>
@@ -143,19 +166,30 @@ function App() {
         </section>
         <section className="inspector">
           <div className="toolbar">
-            <h2>Rovers</h2>
-            <button className="tool" onClick={copyState} aria-live="polite">
+            <div className="tabs">
+              <button aria-pressed={showStory} onClick={() => setShowStory(true)}><BookOpen />Story</button>
+              <button aria-pressed={!showStory} onClick={() => setShowStory(false)}><Bot />Rovers</button>
+            </div>
+            {showStory ? (
+              <button className="tool" disabled={!story.history.length && !story.pending && !story.human.moves.length && !story.text}
+                onClick={() => { story.newStory(); setRovers(stopAll) }}>
+                <Plus />New story
+              </button>
+            ) : <button className="tool" onClick={copyState} aria-live="polite">
               {copyLabel === "Copied" ? <Check /> : <Copy />}{copyLabel}
-            </button>
+            </button>}
           </div>
-          <div className="panel">
+          {showStory ? <StoryPanel story={story} moving={moving} /> : <div className="panel">
             <div className="rows">
               {rovers.map(r => <RoverRow key={r.id} rover={r} selected={selection === r.id}
                 select={() => select(r.id)} />)}
             </div>
             <form onSubmit={event => {
               event.preventDefault()
-              if (valid && !taken && !atTarget && !active) update(selection, { status: "Moving" })
+              if (valid && !taken && !atTarget && !active) {
+                story.recordMove(selection)
+                update(selection, { status: "Moving" })
+              }
             }}>
               <h3><Target />Destination</h3>
               <div className="coordinates">
@@ -168,10 +202,11 @@ function App() {
                   </label>
                 ))}
               </div>
-              <div className={atTarget ? "message arrived" : "message"} role="status">
+              <div className={atTarget && selected.status === "Arrived" ? "message arrived" : "message"} role="status">
                 {!valid ? `Use whole dots from X ${limits.x.min}–${limits.x.max} and Y ${limits.y.min}–${limits.y.max}.`
-                  : taken ? "Another rover occupies this destination."
+                  : selected.motion ? null
                   : selected.status === "Blocked" ? "Path blocked. Choose a different destination."
+                  : taken ? "Another rover occupies this destination."
                   : atTarget ? "At destination. Choose another point."
                   : null}
               </div>
@@ -188,7 +223,7 @@ function App() {
                 <CornerDownLeft className="enter" />
               </button>
             </form>
-          </div>
+          </div>}
         </section>
       </main>
     </>

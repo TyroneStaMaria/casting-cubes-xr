@@ -196,6 +196,9 @@ importers:
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      openai:
+        specifier: 7.74.0
+        version: 7.74.0(undici@8.14.1)(ws@8.23.2)
     devDependencies:
       '@types/node':
         specifier: 24.19.5
@@ -676,6 +679,33 @@ packages:
     cpu: [x64, arm64]
     os: [win32]
 
+  openai@7.74.0:
+    resolution: {integrity: sha512-oXCaHYpjeG8YjWS6IwO885iX3895x+b7Dfbo2McTyuhMVjPJVvhy8ptjk3jlVYjRE8Pw6Z19UoDhtLfimzrQww==}
+    engines: {node: '>=22.0.0'}
+    peerDependencies:
+      '@aws-sdk/credential-provider-node': '>=3.972.0 <4'
+      '@smithy/hash-node': '>=4.3.0 <5'
+      '@smithy/signature-v4': '>=5.4.0 <6'
+      google-auth-library: '>=9.15.1 <12'
+      undici: '>=5 <9'
+      ws: ^8.21.0
+      zod: ^3.25 || ^4.0
+    peerDependenciesMeta:
+      '@aws-sdk/credential-provider-node':
+        optional: true
+      '@smithy/hash-node':
+        optional: true
+      '@smithy/signature-v4':
+        optional: true
+      google-auth-library:
+        optional: true
+      undici:
+        optional: true
+      ws:
+        optional: true
+      zod:
+        optional: true
+
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
 
@@ -1031,6 +1061,11 @@ snapshots:
 
   napi-windows-process-start-time@0.1.0:
     optional: true
+
+  openai@7.74.0(undici@8.14.1)(ws@8.23.2):
+    optionalDependencies:
+      undici: 8.14.1
+      ws: 8.23.2
 
   picocolors@1.1.1: {}
 

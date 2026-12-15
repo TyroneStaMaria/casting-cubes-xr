@@ -1,5 +1,5 @@
 import { useId, useRef, type PointerEvent } from "react"
-import { distance, limits, mat, onMat, type Point, type Rover } from "./simulation"
+import { bounded, distance, limits, mat, onMat, type Point, type Rover } from "./simulation"
 
 export function RoverBody() {
   const paint = useId()
@@ -54,7 +54,7 @@ function Grid() {
 
 function Destination({ rover }: { rover: Rover }) {
   const { target, x, y } = rover
-  if (!onMat(target) || distance(rover, target) < 1) return null
+  if (rover.motion || !onMat(target) || distance(rover, target) < 1) return null
   return (
     <g className={`rover-${rover.id}`}>
       <line x1={x} y1={y} x2={target.x} y2={target.y} stroke="currentColor"
@@ -73,6 +73,7 @@ type Props = {
   rovers: Rover[]
   selected: Rover
   showGrid: boolean
+  showTarget: boolean
   select: (id: number) => void
   place: (id: number, point: Point) => void
   aim: (point: Point) => void
@@ -83,14 +84,7 @@ function toMat(event: PointerEvent<SVGSVGElement>) {
   return screen.matrixTransform(event.currentTarget.getScreenCTM()!.inverse())
 }
 
-function bounded(x: number, y: number): Point {
-  return {
-    x: Math.round(Math.max(limits.x.min, Math.min(x, limits.x.max))),
-    y: Math.round(Math.max(limits.y.min, Math.min(y, limits.y.max))),
-  }
-}
-
-export function Playmat({ rovers, selected, showGrid, select, place, aim }: Props) {
+export function Playmat({ rovers, selected, showGrid, showTarget, select, place, aim }: Props) {
   const drag = useRef<{ id: number; offset: Point } | null>(null)
 
   function begin(event: PointerEvent<SVGSVGElement>) {
@@ -126,7 +120,7 @@ export function Playmat({ rovers, selected, showGrid, select, place, aim }: Prop
       <rect x={limits.x.min} y={limits.y.min} width={mat.width - 2 * mat.margin}
         height={mat.height - 2 * mat.margin} rx="2" className="boundary" />
       <path className="corners" d="M120 172v-6q0-2 2-2h6 M372 164h6q2 0 2 2v6 M380 328v6q0 2-2 2h-6 M128 336h-6q-2 0-2-2v-6" />
-      {rovers.map(r => (r.id === selected.id || r.status === "Moving") &&
+      {rovers.map(r => ((showTarget && r.id === selected.id) || r.status === "Moving") &&
         <Destination key={r.id} rover={r} />)}
       {rovers.map(r => (
         <g key={r.id} className={`rover rover-${r.id}`} data-rover={r.id}
