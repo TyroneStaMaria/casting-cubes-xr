@@ -38,9 +38,19 @@ Choose **Drag mat** during setup, or **Align board → Drag mat** to adjust an e
 4. For an optional cube reference, drag an assigned cube’s colored ring over its base to pin the pivot there. Put a second cube far away, or move the same cube to another spot. Turn the mat until the second position lines up. Drag empty space to return the pivot to the center.
 5. **Apply** returns to the alignment menu. **Cancel** discards the preview. On Quest, choose **Save** to replace the saved position, then **Use this board**.
 
+## Select and move cubes on Quest
+
+After **Use this board**, choose **Move**. Start each gesture with an open hand within 12 cm of the mat. Either hand works.
+
+1. Pinch your thumb and index finger together and trace around one or more cubes. The mint line closes the loop for you. Release the pinch to select the cubes whose centers are inside or on the line. Colored rings show the selection.
+2. Make a fist over the mat and drag it in the direction you want the cubes to travel. Each target moves by the same distance, keeping the spacing between cubes. Open your hand to send the displayed targets. The cubes stay selected for another drag.
+3. If a target turns red, bring it back inside the usable area before opening your hand. Releasing with any red target or losing hand tracking cancels the whole move. Open your hand and try again.
+
+Pinch a new loop to replace the selection, or use **Select all** and **Deselect** on the menu.
+
 ## Quest menu and drawing
 
 - Choose **Adjust menu** beside the preview or aligned mat. Switch sides, bring the panel closer, or adjust its height, tilt and size. **Done** remembers the layout on the headset. **Reset** restores the defaults. The menu follows the mat when you apply or load an alignment.
-- Select a rover and choose **Draw**. Lower either index fingertip onto the mat inside the gold line. Trace a route directly on the table without pinching. Lift your finger to finish and send the selected rover along the route. A tap, leaving the drawing area, or losing tracking cancels the stroke.
+- Select a single rover and choose **Draw**. Lower either index fingertip onto the mat inside the gold line. Trace a route directly on the table without pinching. Lift your finger to finish and send the selected rover along the route. A tap, leaving the drawing area, or losing tracking cancels the stroke.
 
 The Android bootstrap creates the rig, hands and passthrough from **Toio MR Setup**. Keep one setup and leave the rig out of the hierarchy. Keep standard URP post-processing enabled for the DX11 Editor and leave Meta’s on-tile recommendation ignored.

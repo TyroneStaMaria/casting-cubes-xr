@@ -36,18 +36,21 @@ namespace toio.Playground
         PlaygroundPanel panel;
         PlaygroundInk ink;
         MatPlacement placement;
+        CubeGesture gesture;
         Transform destination;
         string feedback;
         float feedbackUntil, nextStatus;
         ToioActor Actor => manager.actors[selected];
         ToioBoard Board => manager.board;
-        bool TableDrawing => ToioMRSetup.OnHeadset && tool == Tool.Draw && setup.IsAligned &&
-                             !setupPage && !adjustingMenu && !recorder.IsReplaying;
+        bool HandsOnBoard => ToioMRSetup.OnHeadset && setup.IsAligned && !setupPage && !adjustingMenu && !recorder.IsReplaying;
+        bool TableDrawing => HandsOnBoard && tool == Tool.Draw;
+        bool TableMove => HandsOnBoard && tool == Tool.Move;
 
         void Start()
         {
             panel = new PlaygroundPanel(transform);
             ink = new PlaygroundInk(transform, Board, lineMaterial);
+            gesture = new CubeGesture(Board, manager.actors, Notify);
             destination = new GameObject("Drag target").transform;
             destination.SetParent(Board.transform, false);
             setupPage = !setup.IsAligned;
@@ -59,6 +62,12 @@ namespace toio.Playground
                 var actor = manager.actors[i];
                 ink.MarkActor(actor);
                 actor.onPressed.AddListener(() => Select(index));
+                actor.onDisconnected.AddListener(() =>
+                {
+                    if (!gesture.Selected.Remove(actor)) return;
+                    gesture.Cancel();
+                    SyncSingleSelection();
+                });
                 actor.onLifted.AddListener(() => Notify(actor.role + " lifted"));
                 actor.onArrived.AddListener(() => Notify(actor.role + " arrived"));
             }
@@ -82,6 +91,28 @@ namespace toio.Playground
             if (drawing) EndStroke(false);
             selected = index;
             together = false;
+            if (ToioMRSetup.OnHeadset) gesture.Select(actor => actor == Actor);
+            BuildPanel();
+        }
+
+        void SyncSingleSelection()
+        {
+            if (gesture.Selected.Count == 1) selected = Array.FindIndex(manager.actors, gesture.Selected.ContainsKey);
+        }
+
+        void SelectAll()
+        {
+            if (ToioMRSetup.OnHeadset)
+            {
+                gesture.Select(_ => true);
+                SyncSingleSelection();
+                tool = Tool.Move;
+            }
+            else
+            {
+                together = !together;
+                if (together) tool = Tool.Move;
+            }
             BuildPanel();
         }
 
@@ -97,6 +128,7 @@ namespace toio.Playground
             wasRecording = recorder.IsRecording;
             ink.ShowDrawArea(TableDrawing);
             if (!TableDrawing) leftRaised = rightRaised = false;
+            if (!TableMove) gesture.Cancel();
             panel.Reset();
             if (adjustingMenu)
             {
@@ -151,14 +183,12 @@ namespace toio.Playground
             else
             {
                 panel.Section("01     CUBES");
-                panel.Row((Actor.role + "   >", () => Select((selected + 1) % manager.actors.Length),
-                        together ? default : Actor.color),
-                    (together ? "All selected" : "Select all", () =>
-                    {
-                        together = !together;
-                        if (together) tool = Tool.Move;
-                        BuildPanel();
-                    }, together ? Mint : default));
+                if (TableMove)
+                    panel.Row(("Select all", SelectAll, default), ("Deselect", gesture.Deselect, default));
+                else
+                    panel.Row((Actor.role + "   >", () => Select((selected + 1) % manager.actors.Length),
+                            together ? default : Actor.color),
+                        (together ? "All selected" : "Select all", SelectAll, together ? Mint : default));
                 panel.Row(("Connect", Connect, default), ("Claim next", manager.ClaimNext, default));
                 panel.Section("02     BOARD");
                 panel.Row(("Move", () => SetTool(Tool.Move), tool == Tool.Move ? Mint : default),
@@ -213,6 +243,11 @@ namespace toio.Playground
                 return;
             }
             if (recorder.IsReplaying) return;
+            if (TableMove && gesture.Selected.Count != 1)
+            {
+                Notify("Select one cube to run a path.");
+                return;
+            }
             ink.Route(route.points);
             if (!Actor.IsTracked) return;
             route.actor = Actor;
@@ -277,6 +312,7 @@ namespace toio.Playground
         void Stop()
         {
             placement?.Release();
+            gesture?.Cancel();
             if (drawing) EndStroke(false);
             picked = null;
             dragging = false;
@@ -296,7 +332,7 @@ namespace toio.Playground
             if (!ToioMRSetup.OnHeadset && Keyboard.current?.spaceKey.wasPressedThisFrame == true) Stop();
             panel.Place(setup, placement);
             ProcessPointer();
-            ink.Destination(Actor, together, setup.IsAligned && placement == null);
+            ink.Destination(Actor, together, setup.IsAligned && placement == null, TableMove ? gesture : null);
             if (Time.unscaledTime >= nextStatus)
             {
                 nextStatus = Time.unscaledTime + .1f;
@@ -328,7 +364,13 @@ namespace toio.Playground
                     : "Choose an alignment method for your Position ID mat.";
             }
             if (recorder.IsReplaying) return "Showing recorded poses. Connect again after replay.";
+            if (TableMove && gesture.Active) return gesture.Dragging
+                ? "Drag your fist. Open to move. A red target cancels the whole move."
+                : "Keep pinching to trace a loop. Release to select the cubes inside.";
             if (feedbackUntil > Time.unscaledTime) return feedback;
+            if (TableMove) return gesture.Selected.Count == 0
+                ? "Pinch above the mat, trace around the cubes and release to select."
+                : $"{gesture.Selected.Count} selected. Make a fist and drag. Open to move, or pinch to reselect.";
             if (tool == Tool.Block) return "Point at the mat to add a block. Select a block to remove it.";
             if (TableDrawing) return drawing ? "Lift your finger to finish and drive the route."
                 : "Touch inside the gold line with your index finger. Write on the mat, then lift to drive.";
@@ -350,6 +392,12 @@ namespace toio.Playground
             if (direct && placement.Grab(setup, out hit))
             {
                 ink.Pointer(setup, hit, true, true, placement);
+                return;
+            }
+            if (TableMove && gesture.Update(setup, out hit))
+            {
+                if (!gesture.Active) SyncSingleSelection();
+                ink.Pointer(setup, hit, gesture.Active, true, null, Board.transform.up);
                 return;
             }
             Vector3 penHit = default;
@@ -381,7 +429,7 @@ namespace toio.Playground
                 }
                 else if (down) TouchCorner(hit);
             }
-            else if (!overMenu && !adjustingMenu && !TableDrawing && setup.HasPointer)
+            else if (!overMenu && !adjustingMenu && !TableDrawing && !TableMove && setup.HasPointer)
             {
                 var plane = new Plane(Board.transform.up, Board.transform.position);
                 if (placement != null) onBoard = placement.Point(ray, down, out hit);

@@ -26,8 +26,8 @@ namespace toio.Playground
         // Direct contact stays available even when Quest has no valid aiming ray.
         public struct HandContact
         {
-            public Vector3 point, tip;
-            public bool pinching, down;
+            public Vector3 point, tip, palm;
+            public bool pinching, down, fist;
         }
         [NonSerialized] public HandContact? LeftHand, RightHand;
 

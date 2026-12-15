@@ -1,4 +1,5 @@
 using UnityEngine;
+using Bone = OVRSkeleton.BoneId;
 
 // No scene component references this optional assembly.
 [assembly: UnityEngine.Scripting.AlwaysLinkAssembly]
@@ -76,24 +77,38 @@ namespace toio.Playground
         static (Ray ray, bool held, Vector3 tip)? ReadHand(OVRHand hand, ref ToioMRSetup.HandContact? contact)
         {
             bool wasPinching = contact?.pinching == true;
+            bool wasFist = contact?.fist == true;
             contact = null;
             if (!hand.IsTracked || !hand.IsDataValid || hand.IsSystemGestureInProgress) return null;
 
             var skeleton = hand.GetComponent<OVRSkeleton>();
             var type = skeleton.GetSkeletonType();
             bool openXR = type == OVRSkeleton.SkeletonType.XRHandLeft || type == OVRSkeleton.SkeletonType.XRHandRight;
-            int index = (int)(openXR ? OVRSkeleton.BoneId.XRHand_IndexTip : OVRSkeleton.BoneId.Hand_IndexTip);
-            int thumb = (int)(openXR ? OVRSkeleton.BoneId.XRHand_ThumbTip : OVRSkeleton.BoneId.Hand_ThumbTip);
-            if (!skeleton.IsDataValid || skeleton.Bones.Count <= index) return null;
-            var tip = skeleton.Bones[index].Transform.position;
-            var thumbTip = skeleton.Bones[thumb].Transform.position;
-            bool held = hand.GetFingerIsPinching(OVRHand.HandFinger.Index);
+            if (!skeleton.IsDataValid || skeleton.Bones.Count <= (int)(openXR ? Bone.XRHand_LittleTip : Bone.Hand_PinkyTip))
+                return null;
+            Vector3 Joint(Bone xr, Bone legacy) => skeleton.Bones[(int)(openXR ? xr : legacy)].Transform.position;
+            var tip = Joint(Bone.XRHand_IndexTip, Bone.Hand_IndexTip);
+            var thumbTip = Joint(Bone.XRHand_ThumbTip, Bone.Hand_ThumbTip);
+            var wrist = Joint(Bone.XRHand_Wrist, Bone.Hand_WristRoot);
+            var knuckle = Joint(Bone.XRHand_MiddleProximal, Bone.Hand_Middle1);
+            float palmLength = Vector3.Distance(wrist, knuckle);
+            if (palmLength < .001f) return null;
+
+            // A fist can also register as a pinch. Require all four fingers to curl toward the wrist.
+            float reach = palmLength * (wasFist ? 1.3f : 1.1f);
+            bool Curled(Vector3 finger) => Vector3.Distance(finger, wrist) < reach;
+            bool fist = Curled(tip) && Curled(Joint(Bone.XRHand_MiddleTip, Bone.Hand_MiddleTip))
+                && Curled(Joint(Bone.XRHand_RingTip, Bone.Hand_RingTip))
+                && Curled(Joint(Bone.XRHand_LittleTip, Bone.Hand_PinkyTip));
+            bool held = !fist && hand.GetFingerIsPinching(OVRHand.HandFinger.Index);
             // A wider release threshold keeps a close grab stable when the aim pose drops out.
-            bool pinching = held || Vector3.Distance(tip, thumbTip) < (wasPinching ? .035f : .022f);
+            bool pinching = !fist && (held || Vector3.Distance(tip, thumbTip) < (wasPinching ? .035f : .022f));
             contact = new ToioMRSetup.HandContact
             {
                 point = (tip + thumbTip) * .5f,
                 tip = tip,
+                palm = (wrist + knuckle) * .5f,
+                fist = fist,
                 pinching = pinching,
                 down = pinching && !wasPinching
             };

@@ -8,12 +8,13 @@ namespace toio.Playground
     {
         readonly Material material;
         readonly ToioBoard board;
-        readonly LineRenderer beam, cursor, outline, trail, target, drawArea;
+        readonly LineRenderer beam, cursor, outline, trail, lasso, drawArea;
         readonly LineRenderer[] corners = new LineRenderer[4];
         readonly MaterialPropertyBlock colors = new();
         readonly Transform handles, pivot;
         Vector2[] lastRoute = System.Array.Empty<Vector2>();
-        readonly List<(ToioActor actor, LineRenderer ring, LineRenderer guide)> selections = new();
+        readonly List<(ToioActor actor, LineRenderer ring, LineRenderer guide,
+                       LineRenderer target, LineRenderer drag)> selections = new();
 
         public PlaygroundInk(Transform root, ToioBoard board, Material ink)
         {
@@ -30,7 +31,9 @@ namespace toio.Playground
             drawArea.transform.localPosition = Vector3.up * .001f;
             drawArea.loop = true;
             drawArea.enabled = false;
-            target = Ring(board.transform, "Target", .014f, .0025f, PlaygroundPanel.Amber);
+            lasso = Line(board.transform, "Selection lasso", .003f, PlaygroundPanel.Mint);
+            lasso.loop = true;
+            lasso.transform.localPosition = Vector3.up * .004f;
             var half = board.SizeMeters * .5f;
             outline.positionCount = 4;
             outline.SetPositions(new[] {
@@ -104,7 +107,7 @@ namespace toio.Playground
                         Tint(corners[i], held ? PlaygroundPanel.Mint : PlaygroundPanel.Amber);
                     }
                 }
-                foreach (var (actor, _, guide) in selections)
+                foreach (var (actor, _, guide, _, _) in selections)
                 {
                     guide.enabled = placement.TryCubePoint(actor, out var point);
                     if (guide.enabled) guide.transform.localPosition = point + Vector3.up * .002f;
@@ -163,17 +166,47 @@ namespace toio.Playground
             var ring = Ring(actor.transform, "Selection", .024f, .0025f, actor.color);
             ring.transform.localPosition = Vector3.up * .002f;
             var guide = Ring(handles, actor.role + " position", MatPlacement.CubeRadius, .003f, actor.color);
-            selections.Add((actor, ring, guide));
+            var target = Ring(board.transform, actor.role + " target", .014f, .0025f, PlaygroundPanel.Amber);
+            var drag = Line(board.transform, actor.role + " drag", .002f, PlaygroundPanel.Mint);
+            drag.positionCount = 2;
+            drag.transform.localPosition = Vector3.up * .003f;
+            selections.Add((actor, ring, guide, target, drag));
         }
 
-        public void Destination(ToioActor actor, bool together, bool aligned)
+        public void Destination(ToioActor actor, bool together, bool aligned, CubeGesture gesture)
         {
-            foreach (var (rover, ring, _) in selections)
-                ring.enabled = aligned && rover.IsTracked && (together || rover == actor);
-            target.enabled = aligned && actor && actor.Movement.IsMoving;
-            if (!target.enabled) return;
-            target.transform.position = board.MatToWorld(actor.Movement.Target) + board.transform.up * .003f;
-            target.transform.localScale = Vector3.one * (1 + .13f * Mathf.Sin(Time.time * 6));
+            int count = gesture?.Lasso.Count ?? 0;
+            int previous = lasso.positionCount;
+            if (previous != count)
+            {
+                lasso.positionCount = count;
+                for (int i = previous; i < count; i++)
+                    lasso.SetPosition(i, board.MatToLocal(gesture.Lasso[i]));
+            }
+
+            foreach (var (rover, ring, _, target, drag) in selections)
+            {
+                Vector2 start = default;
+                bool selected = gesture != null ? gesture.Selected.TryGetValue(rover, out start) : together || rover == actor;
+                ring.enabled = aligned && rover.IsTracked && selected;
+                drag.enabled = ring.enabled && gesture?.Dragging == true;
+                bool showTarget = gesture != null ? selected : rover == actor;
+                target.enabled = drag.enabled || (aligned && showTarget && rover.Movement.IsMoving);
+                if (!target.enabled) continue;
+
+                var dots = drag.enabled ? start + gesture.Offset : rover.Movement.Target;
+                var color = PlaygroundPanel.Amber;
+                if (drag.enabled)
+                {
+                    color = board.TryGetMatTarget(dots, out _) ? PlaygroundPanel.Mint : Color.red;
+                    drag.SetPosition(0, board.MatToLocal(start));
+                    drag.SetPosition(1, board.MatToLocal(dots));
+                    Tint(drag, color);
+                }
+                Tint(target, color);
+                target.transform.localPosition = board.MatToLocal(dots) + Vector3.up * .003f;
+                target.transform.localScale = Vector3.one * (drag.enabled ? 1 : 1 + .13f * Mathf.Sin(Time.time * 6));
+            }
         }
     }
 }

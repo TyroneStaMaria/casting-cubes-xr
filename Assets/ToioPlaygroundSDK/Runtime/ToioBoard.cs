@@ -42,9 +42,11 @@ namespace toio.Playground
             return Rect.center + new Vector2(local.x, -local.z) * Mat.DotPerM;
         }
 
-        public bool TryGetTarget(Vector3 world, out Vector2 dots)
+        public bool TryGetTarget(Vector3 world, out Vector2 dots) => TryGetMatTarget(WorldToMat(world), out dots);
+
+        internal bool TryGetMatTarget(Vector2 position, out Vector2 dots)
         {
-            dots = WorldToMat(world);
+            dots = position;
             var r = PlayableRect;
             if (r.width <= 0 || r.height <= 0) return false;
             // A transformed point on the edge may round a fraction of a dot outside.
