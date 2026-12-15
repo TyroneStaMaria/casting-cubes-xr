@@ -31,8 +31,7 @@ namespace toio.Playground
         readonly Text status;
         readonly Text detail;
         bool leftReady, rightReady, pointerLeft, dragging, placed;
-        Vector2 grabPoint;
-        Vector3 touchOffset;
+        Vector3 grabPoint;
         float grabDistance;
         Vector2? aim;
         public bool Visible => panel.gameObject.activeSelf;
@@ -211,7 +210,7 @@ namespace toio.Playground
 
         void PlaceNear(Transform eye)
         {
-            var yaw = Quaternion.Euler(0, eye.eulerAngles.y, 0);
+            var yaw = MatPlacement.LevelRotation(eye);
             var offset = yaw * new Vector3(.375f, -.07f, .60f);
             panel.parent.SetPositionAndRotation(eye.position + offset,
                 Quaternion.LookRotation(Vector3.ProjectOnPlane(offset, Vector3.up)));
@@ -334,26 +333,26 @@ namespace toio.Playground
             if (grabDistance == 0 && hand is { pinching: true } contact)
             {
                 TouchNormal = -panel.forward;
-                target = contact.tip + touchOffset;
+                target = contact.tip;
             }
             else if (grabDistance > 0 && setup.HasPointer && setup.Held && setup.PointerLeft == pointerLeft)
                 target = setup.Pointer.GetPoint(grabDistance);
             else
             {
-                hit = panel.TransformPoint(grabPoint);
+                hit = panel.TransformPoint((Vector2)grabPoint);
                 CancelInteraction();
                 return true;
             }
 
             var root = panel.parent;
-            var local = (Vector3)grabPoint * MetersPerPixel;
+            var local = grabPoint * MetersPerPixel;
             var direction = Vector3.ProjectOnPlane(target - root.rotation * local - setup.ViewCamera.transform.position, Vector3.up);
             var yaw = direction.sqrMagnitude > .04f ? Quaternion.LookRotation(direction) : root.rotation;
             var center = target - yaw * local;
             center.y = Mathf.Max(.24f, center.y);
             float blend = 1 - Mathf.Exp(-30 * Time.unscaledDeltaTime);
             root.SetPositionAndRotation(Vector3.Lerp(root.position, center, blend), Quaternion.Slerp(root.rotation, yaw, blend));
-            hit = panel.TransformPoint(grabPoint);
+            hit = panel.TransformPoint((Vector2)grabPoint);
             return true;
         }
 
@@ -419,9 +418,10 @@ namespace toio.Playground
                 grip.rectTransform.localScale = Vector3.one * (overGrip ? 1.12f : 1);
                 if (overGrip && pinch)
                 {
-                    grabPoint = local;
+                    // Preserve fingertip depth in the window's frame as it turns.
+                    grabPoint = aim.HasValue ? (Vector3)local :
+                        panel.InverseTransformPoint((pointerLeft ? setup.LeftHand : setup.RightHand).Value.tip);
                     grabDistance = aim.HasValue ? Vector3.Distance(setup.Pointer.origin, hit) : 0;
-                    if (!aim.HasValue) touchOffset = hit - (pointerLeft ? setup.LeftHand : setup.RightHand).Value.tip;
                     dragging = true;
                     grip.color = Mint;
                 }

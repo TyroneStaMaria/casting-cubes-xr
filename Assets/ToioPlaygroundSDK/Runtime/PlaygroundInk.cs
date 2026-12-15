@@ -110,7 +110,8 @@ namespace toio.Playground
                     {
                         bool opposite = placement.HeldCorner >= 0 && i == placement.OppositeCorner;
                         bool held = i == placement.HeldCorner || (opposite && placement.Turning);
-                        bool hover = placement.IsHovered(i) && onBoard;
+                        // The other hand can still be pointing at the menu.
+                        bool hover = placement.IsHovered(i);
                         corners[i].enabled = hoops[i].enabled = stems[i].enabled = !moving || held || opposite;
                         corners[i].widthMultiplier = hoops[i].widthMultiplier =
                             held ? .007f : hover ? .006f : opposite ? .005f : .003f;

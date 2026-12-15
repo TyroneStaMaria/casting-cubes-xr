@@ -50,7 +50,7 @@ namespace toio.Playground
                 BringHere(setup.ViewCamera.transform);
         }
 
-        static Quaternion LevelRotation(Transform basis)
+        internal static Quaternion LevelRotation(Transform basis)
         {
             var forward = Vector3.ProjectOnPlane(basis.forward, Vector3.up);
             if (forward.sqrMagnitude < .001f) forward = Vector3.Cross(basis.right, Vector3.up);
@@ -211,14 +211,19 @@ namespace toio.Playground
         // Match the clockwise outline indices, starting at the bottom left.
         int Corner(Vector3 local, float margin = 0)
         {
-            var edge = new Vector2(Mathf.Abs(local.x), Mathf.Abs(local.z)) - board.SizeMeters * .5f;
-            // A vertical capsule around the raised grip widens the reach above
-            // the table. Retain the small footprint for grabs at the mat itself.
-            float dy = Mathf.Max(0, Mathf.Abs(local.y - HandleHeight) - .055f);
-            float reach = HandleReach + margin;
-            bool raised = ToioMRSetup.OnHeadset && edge.sqrMagnitude + dy * dy <= reach * reach;
-            if (!raised && (edge.magnitude > CornerRadius + .01f || Mathf.Abs(local.y) > GrabReach))
-                return -1;
+            var half = board.SizeMeters * .5f;
+            var edge = new Vector2(Mathf.Abs(local.x), Mathf.Abs(local.z)) - half;
+            if (ToioMRSetup.OnHeadset && local.y > GrabReach)
+            {
+                // Leave a gap between adjacent handles, including on narrow mats.
+                float shortHalf = Mathf.Min(half.x, half.y);
+                float radius = Mathf.Min(HandleReach, shortHalf * .8f);
+                float reach = Mathf.Min(radius + margin, shortHalf * .95f);
+                float dy = Mathf.Max(0, local.y - HandleHeight - .055f);
+                if (edge.sqrMagnitude + dy * dy > reach * reach) return -1;
+            }
+            // Keep the footprint small at cube height so the guide rings remain grabbable.
+            else if (Mathf.Abs(local.y) > GrabReach || edge.magnitude > CornerRadius + .01f) return -1;
             return local.x < 0 ? (local.z < 0 ? 0 : 1) : (local.z > 0 ? 2 : 3);
         }
 

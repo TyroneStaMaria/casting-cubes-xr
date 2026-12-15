@@ -41,7 +41,7 @@ Choose **Move mat** during setup or **Align board → Move mat** after calibrati
 1. Use **Bring here** to bring a lost outline back in front of you. To set the height from the table, choose **Touch center** and pinch with your index fingertip at the center of the physical mat. Use **Lower 5 mm** or **Raise 5 mm** for small corrections.
 2. Reach for a gold handle floating about 15 cm above a corner. Its stem points to the exact corner on the table. When the handle turns white, pinch and slide it to move the mat. It turns mint while held. You can also pinch inside the outline within 8 cm of the surface.
 3. Keep one handle pinched and pinch the opposite handle with the other hand. Move and turn your hands together to align the mat. Release either pinch to finish. Height and size stay fixed. The arrow marks the top edge.
-4. For a fixed pivot, drag a cube’s colored ring onto its base. The first corner now holds still while you reach for the opposite one. Turn the mat around the white ring to line up a second cube or another measured position. Drag empty space inside the mat to reset the pivot.
+4. For a fixed pivot, pinch within 8 cm of the mat and drag a cube’s colored ring onto its base. Reach higher to grab the gold handles. The first corner holds still while you reach for the opposite one. Turn the mat around the white ring to line up a second cube or another measured position. Drag empty space inside the mat to reset the pivot.
 5. **Apply** keeps the preview and **Cancel** discards it. Choose **Save** to remember the alignment on this headset, then **Use this board** to start.
 
 In desktop Play Mode, left-drag inside the mat to move it or drag a corner to rotate it.

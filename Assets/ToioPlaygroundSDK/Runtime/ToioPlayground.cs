@@ -264,8 +264,8 @@ namespace toio.Playground
                 if (ToioMRSetup.OnHeadset && placement.HeldCorner >= 0)
                 {
                     if (!placement.Turning) return placement.CubePinned
-                        ? "Pivot pinned. Pinch the opposite ring with your other hand to turn."
-                        : "Slide to move. Pinch the opposite ring with your other hand to turn.";
+                        ? "Pivot pinned. Pinch the opposite handle with your other hand to turn."
+                        : "Slide to move. Pinch the opposite handle with your other hand to turn.";
                     return placement.CubePinned ? "Turn around the white ring. Release either pinch to finish."
                         : "Move or turn both hands. Release either pinch to finish.";
                 }
@@ -316,9 +316,9 @@ namespace toio.Playground
             {
                 if (placement is { SettingCenter: false } &&
                     (placement.Grab(setup, out var grab) || placement.Hover(setup, out grab)) &&
-                    (!overMenu || placement.Dragging || placement.HoveredCorner >= 0))
+                    (!overMenu || placement.Dragging))
                 {
-                    if (overMenu && placement.Dragging) panel.CancelInteraction();
+                    if (overMenu) panel.CancelInteraction();
                     ink.Pointer(setup, grab, true, true, placement, active: placement.Dragging);
                     return;
                 }
@@ -337,7 +337,11 @@ namespace toio.Playground
             }
             if (overMenu)
             {
-                if (panel.Engaged) gesture.Cancel();
+                if (panel.Engaged)
+                {
+                    placement?.Release();
+                    gesture.Cancel();
+                }
                 if (!panel.Visible && editingBlocks)
                 {
                     editingBlocks = false;
