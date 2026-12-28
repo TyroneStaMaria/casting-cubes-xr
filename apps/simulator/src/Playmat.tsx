@@ -1,7 +1,9 @@
 import { memo, useId, useRef, type PointerEvent } from "react"
 import { farmAnimals } from "@casting-cubes/contracts"
+import { X } from "lucide-react"
+import { placeAt, zoneSize, type Zone } from "./landmarks"
 import { addSample, localOffset, signedTurn, type Pose } from "./motion"
-import { bounded, distance, inside, limits, mat, onMat, type Point, type Rover } from "./simulation"
+import { bounded, distance, inside, limits, mat, onMat, positionZone, type Point, type Rover } from "./simulation"
 import type { useStory } from "./useStory"
 
 export function RoverBody() {
@@ -25,6 +27,79 @@ export function RoverBody() {
         <rect key={x} x={x - 1.45} y="-4.5" width="2.9" height="5.3" rx="1.45" fill="currentColor" />
       ))}
       <rect x="-3.3" y="6.4" width="6.6" height="1.7" rx=".85" fill="currentColor" />
+    </g>
+  )
+}
+
+function LandmarkIcon({ index }: { index?: number }) {
+  if (index === 0) return (
+    <g strokeLinejoin="round">
+      <path d="M-11 10V-1l4-6 7-4 7 4 4 6v11Z" fill="#cf6451" />
+      <path d="M-13 0l5-8 8-4 8 4 5 8M-12 10h24" fill="none" stroke="#ffe3c2" strokeWidth="1.8" />
+      <path d="M-5 10V0H5v10L-5 0M5 0l-10 10" fill="#903e37" stroke="#ffebcf" strokeWidth="1.2" />
+      <rect x="-2.4" y="-7" width="4.8" height="3.5" rx=".6" fill="#ffda93" />
+    </g>
+  )
+  if (index === 1) return (
+    <g strokeLinecap="round" strokeLinejoin="round">
+      <path d="M-16 9h32M-13 8l-3-4M13 8l3-5M-7 8l1-3" stroke="#89c995" strokeWidth="1.5" />
+      <path d="M-10-5h20L-10 5h20" stroke="#dca776" strokeWidth="2.5" fill="none" />
+      {[-11, 11].map(x => <path key={x} d="M-2 9V-8l2-2 2 2V9Z" transform={`translate(${x} 0)`} fill="#ffe1a8" />)}
+    </g>
+  )
+  if (index === 2) return (
+    <g stroke="#aa7129" strokeLinejoin="round">
+      {[[0, -5], [-7, 4], [7, 4]].map(([x, y]) => (
+        <g key={x} transform={`translate(${x} ${y})`}>
+          <rect x="-7" y="-5" width="14" height="10" rx="2" fill="#f5bd50" />
+          <path d="M-4-4v8M4-4v8" stroke="#c78630" strokeWidth="1.5" />
+          <path d="M-2-2h4M-2 1h3" stroke="#ffdf80" />
+        </g>
+      ))}
+    </g>
+  )
+  if (index === 3) return (
+    <g strokeLinecap="round">
+      <path d="M-15 2Q-15-5-5-5T8-3Q17-2 15 5T-5 9Q-16 9-15 2" fill="#3999bc" />
+      <path d="M-8 3q3 2 6 0t6 0M3 6h5" stroke="#a8ecfc" fill="none" strokeWidth="1.2" />
+      <path d="M-10 0v-9M-7-2v-9M-10 0l-4-5" stroke="#92d693" strokeWidth="1.5" />
+      <path d="M-10-6v-3M-7-8v-3" stroke="#efb461" strokeWidth="2" />
+      <ellipse cx="8" rx="4" ry="2" fill="#99d480" />
+    </g>
+  )
+  return <path d="M0 11C-3 7-9 1-9-3a9 9 0 1 1 18 0C9 1 3 7 0 11ZM-3-3a3 3 0 1 0 6 0 3 3 0 1 0-6 0" fillRule="evenodd" fill="currentColor" />
+}
+
+const placeColors = ["#ffac98", "#a3daa0", "#ffcf71", "#80d9ff"]
+const placeIds = [0, 1, 2, 3] as const
+
+function Landmarks({ story, occupied }: { story: ReturnType<typeof useStory>; occupied: (number | undefined)[] }) {
+  const { landmarks, busy, draft, goal, run, zones, placement } = story
+  const preview = placement?.preview
+  const visible = preview ? [...zones.filter(z => z.id !== preview.id), preview] : zones
+  const { width, height, radius } = zoneSize
+  const enabled = !busy && !draft && !placement
+  return (
+    <g opacity={draft || story.recording || story.preview ? 0.3 : 1}>
+      {visible.map(({ id, x, y }) => (
+        <g key={id} className="landmark" data-zone={id} transform={`translate(${x} ${y})`}
+          data-preview={preview?.id === id} data-conflict={preview?.id === id && story.conflict}
+          color={placeColors[id]}
+          role="button" aria-label={`Guide next action to ${landmarks[id]}`} aria-pressed={goal === id}
+          aria-disabled={!enabled} tabIndex={enabled ? 0 : -1} data-active={run?.beat?.visit?.zone === id}
+          onKeyDown={event => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault()
+              story.choosePlace(id)
+            }
+          }}>
+          <rect x={-width / 2} y={-height / 2} width={width} height={height} rx={radius} />
+          <g transform="translate(0 -5)" opacity={occupied.includes(id) ? 0.35 : 1}>
+            <LandmarkIcon index={story.isFarm ? id : undefined} />
+          </g>
+          {!occupied.includes(id) && <text y="16">{landmarks[id]}</text>}
+        </g>
+      ))}
     </g>
   )
 }
@@ -116,12 +191,24 @@ type Props = {
   aim: (point: Point) => void
 }
 
-function toMat(event: PointerEvent<SVGSVGElement>) {
+function toMat(event: PointerEvent, svg: SVGSVGElement) {
   const screen = new DOMPoint(event.clientX, event.clientY)
-  return screen.matrixTransform(event.currentTarget.getScreenCTM()!.inverse())
+  return screen.matrixTransform(svg.getScreenCTM()!.inverse())
+}
+
+type PlaceDrag = {
+  pointer: number
+  source: "tray" | "landmark" | "mat"
+  start: Point
+  offset: Point
+  selected: boolean
+  moved: boolean
 }
 
 export function Playmat({ rovers, selected, showGrid, teaching, select, place, aim }: Props) {
+  const board = useRef<SVGSVGElement>(null)
+  const placing = useRef<PlaceDrag | null>(null)
+  const placement = teaching?.placement
   const drag = useRef<{ rover: Rover; start: Point; time: number; angle: number; turn: number } | null>(null)
   const recording = teaching?.recording
   const draft = teaching?.draft?.movement
@@ -130,10 +217,54 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
   const guide = demonstration ?? rovers.find(r => r.motion)?.motion?.path
   const labelGap = movement?.kind === "turn" ? 35 : 25
 
+  function beginPlace(event: PointerEvent, id: Zone["id"], source: PlaceDrag["source"]) {
+    if (!teaching || teaching.busy || draft || event.button !== 0 || !event.isPrimary) return
+    const start = toMat(event, board.current!)
+    const zone = source === "landmark" && teaching.zones.find(z => z.id === id)
+    placing.current = {
+      pointer: event.pointerId, source, start, selected: placement?.id === id, moved: false,
+      offset: zone ? { x: zone.x - start.x, y: zone.y - start.y } : { x: 0, y: 0 },
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
+    teaching.setPlacement({ id, preview: source === "mat" ? positionZone(id, start) : undefined })
+  }
+
+  function movePlace(event: PointerEvent, done = false) {
+    const current = placing.current
+    if (!current || current.pointer !== event.pointerId) return
+    if (done) placing.current = null
+    if (!teaching || !placement) return
+    const { id } = placement
+    const point = toMat(event, board.current!)
+    if (distance(point, current.start) >= 3) current.moved = true
+    if (current.source !== "mat" && !current.moved) {
+      if (done && current.source === "landmark") teaching.choosePlace(id)
+      else if (done) teaching.setPlacement(current.selected ? undefined : { id })
+      return
+    }
+    const { x, y } = point
+    if (x < mat.x || x > mat.x + mat.width || y < mat.y || y > mat.y + mat.height) {
+      teaching.setPlacement(done ? undefined : { id })
+      return
+    }
+    const zone = positionZone(id, { x: x + current.offset.x, y: y + current.offset.y })
+    if (done) teaching.updateZone(id, zone)
+    else teaching.setPlacement({ id, preview: zone })
+  }
+
+  function endPlacementDrag() {
+    if (!placing.current) return
+    placing.current = null
+    teaching?.setPlacement(undefined)
+  }
+
   function begin(event: PointerEvent<SVGSVGElement>) {
     if (event.button !== 0 || !event.isPrimary || teaching?.busy) return
-    const { x, y } = toMat(event)
     const target = event.target as Element
+    if (placement) return beginPlace(event, placement.id, "mat")
+    const zone = target.closest("[data-zone]")
+    if (zone) return beginPlace(event, Number(zone.getAttribute("data-zone")) as Zone["id"], "landmark")
+    const { x, y } = toMat(event, event.currentTarget)
     const ring = target.closest("[data-turn]")
     const rover = ring ? selected : rovers.find(r => r.id === Number(target.closest("[data-rover]")?.getAttribute("data-rover")))
     if (!rover) {
@@ -161,8 +292,14 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
   }
 
   function move(event: PointerEvent<SVGSVGElement>, done = false) {
+    if (teaching && placement && !placing.current && !done && event.pointerType === "mouse") {
+      const { id } = placement
+      teaching.setPlacement({ id, preview: positionZone(id, toMat(event, event.currentTarget)) })
+      return
+    }
     if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
-    const { x, y } = toMat(event)
+    if (placing.current) return movePlace(event, done)
+    const { x, y } = toMat(event, event.currentTarget)
     const current = drag.current
     if (!current) {
       if (!teaching && !done) aim(bounded(x, y))
@@ -201,20 +338,26 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
   const displayed = demonstration
     ? [...rovers.filter(r => r.id !== selected.id), { ...selected, ...pose }]
     : rovers
-  return (
-    <svg className="mat" data-teaching={!!teaching} viewBox={`${mat.x} ${mat.y} ${mat.width} ${mat.height}`}
-      aria-label={teaching ? "Playmat. Select a rover or drag it to teach a reusable movement."
+  const occupied = displayed.map(r => teaching && !demonstration && !placement ? placeAt(r, teaching.zones) : undefined)
+  const playmat = (
+    <svg ref={board} className="mat" data-teaching={!!teaching} data-placing={!!placement}
+      viewBox={`${mat.x} ${mat.y} ${mat.width} ${mat.height}`}
+      aria-label={teaching ? "Playmat. Place a landmark, tap it to guide the story, or drag a rover to teach a movement."
         : "Playmat. Drag a rover to place it or click the mat to choose a destination."}
       onPointerDown={begin} onPointerMove={move} onPointerUp={event => move(event, true)}
-      onLostPointerCapture={() => { drag.current = null; teaching?.setRecording(null) }}>
+      onPointerLeave={() => {
+        if (placement?.preview && !placing.current) teaching?.setPlacement({ id: placement.id })
+      }}
+      onLostPointerCapture={() => { endPlacementDrag(); drag.current = null; teaching?.setRecording(null) }}>
       {showGrid && <Grid />}
+      {teaching && <Landmarks story={teaching} occupied={occupied} />}
       <rect x={limits.x.min} y={limits.y.min} width={mat.width - 2 * mat.margin}
         height={mat.height - 2 * mat.margin} rx="2" className="boundary" />
       <path className="corners" d="M120 172v-6q0-2 2-2h6 M372 164h6q2 0 2 2v6 M380 328v6q0 2-2 2h-6 M128 336h-6q-2 0-2-2v-6" />
       {guide && <Guide path={guide} turning={movement?.kind === "turn"} />}
       {rovers.map(r => ((!teaching && r.id === selected.id) || r.status === "Moving") &&
         <Destination key={r.id} rover={r} />)}
-      {displayed.map(r => (
+      {displayed.map((r, i) => (
         <g key={r.id} className={`rover rover-${r.id}`} data-rover={r.id}
           opacity={demonstration && r.id !== selected.id ? 0.3 : 1}
           transform={`translate(${r.x} ${r.y})`}>
@@ -226,11 +369,62 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
             <path d="M0 -21.5L3.3 -17.7H-3.3Z" fill="currentColor" />
             <g className="shell"><RoverBody /></g>
           </g>
-          <text className="rover-label" y={r.y + labelGap > 350 ? -labelGap : labelGap}>
+          <text className="rover-label" y={r.y + labelGap > (occupied[i] === undefined ? 350 : 341) ? -labelGap : labelGap}>
             Rover {r.id}{teaching?.isFarm && ` · ${farmAnimals[r.id - 1].name}`}
+            {occupied[i] !== undefined && (
+              <tspan x="0" dy={r.y + labelGap > 341 ? -8 : 8} fill={placeColors[occupied[i]]}>
+                {teaching?.landmarks[occupied[i]]}
+              </tspan>
+            )}
           </text>
         </g>
       ))}
     </svg>
   )
+  if (!teaching) return playmat
+  const { landmarks, zones, setPlacement, updateZone } = teaching
+  const disabled = teaching.busy || !!draft
+  return <>
+    {playmat}
+    <div className="landmark-tray" role="group" aria-label="Landmarks">
+      {placeIds.map(id => {
+        const zone = zones.find(z => z.id === id)
+        const name = landmarks[id]
+        const active = placement?.id === id
+        const action = `${zone ? "Reposition" : "Place"} ${name}`
+        return (
+          <div className="landmark-tool" key={id}>
+            <button className="place" disabled={disabled} aria-label={action} aria-pressed={active}
+              title={`${action} · Drag onto the mat or select and tap. Arrow keys to position, Enter to place.`}
+              onPointerDown={event => beginPlace(event, id, "tray")}
+              onPointerMove={event => movePlace(event)} onPointerUp={event => movePlace(event, true)}
+              onLostPointerCapture={endPlacementDrag}
+              onClick={event => {
+                // Pointer releases already handled both taps and drags.
+                if (event.detail !== 0) return
+                if (active && placement.preview) updateZone(id, placement.preview)
+                else setPlacement(active ? undefined : { id })
+              }}
+              onKeyDown={event => {
+                const { key } = event
+                if (!key.startsWith("Arrow")) return
+                event.preventDefault()
+                const { x, y } = (active && placement.preview) || zone || { x: 250, y: 250 }
+                setPlacement({ id, preview: positionZone(id, {
+                  x: x + (key === "ArrowLeft" ? -5 : key === "ArrowRight" ? 5 : 0),
+                  y: y + (key === "ArrowUp" ? -5 : key === "ArrowDown" ? 5 : 0),
+                }) })
+              }}>
+              <svg viewBox="-20 -20 40 40" aria-hidden="true" color={placeColors[id]}>
+                <LandmarkIcon index={teaching.isFarm ? id : undefined} />
+              </svg>
+              <span>{name}</span>
+            </button>
+            {zone && <button className="unplace" aria-label={`Remove ${name} from mat`} title="Remove from mat"
+              disabled={disabled} onClick={() => updateZone(id)}><X /></button>}
+          </div>
+        )
+      })}
+    </div>
+  </>
 }

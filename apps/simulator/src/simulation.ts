@@ -1,4 +1,5 @@
-import { maxRobots, maxSteps, minRobots, type Primitive, type SimulatorState, type StoryBeat, type StoryRequest } from "@casting-cubes/contracts"
+import { farmAnimals, maxRobots, maxSteps, minRobots, type Primitive, type SimulatorState, type StoryBeat, type StoryRequest, type Visit } from "@casting-cubes/contracts"
+import { crossedZones, distanceToPlace, facesPlace, placeAt, visitFor, zoneSize, type Zone } from "./landmarks"
 import { poseAt, trace, type Pose } from "./motion"
 import { clearance, routeAround } from "./routing"
 
@@ -60,6 +61,16 @@ export function bounded(x: number, y: number): Point {
   }
 }
 
+export function positionZone(id: Zone["id"], { x, y }: Point): Zone {
+  const halfWidth = zoneSize.width / 2
+  const halfHeight = zoneSize.height / 2
+  return {
+    id,
+    x: Math.round(Math.max(limits.x.min + halfWidth, Math.min(x, limits.x.max - halfWidth))),
+    y: Math.round(Math.max(limits.y.min + halfHeight, Math.min(y, limits.y.max - halfHeight))),
+  }
+}
+
 export function inside({ x, y }: Point) {
   return x >= limits.x.min && x <= limits.x.max && y >= limits.y.min && y <= limits.y.max
 }
@@ -92,40 +103,69 @@ export function sameSequence(a: readonly string[], b: readonly string[]) {
   return a.length === b.length && a.every((name, i) => name === b[i])
 }
 
-export function choicesFor(rovers: Rover[], library: Primitive[], history: StoryBeat[], takeTurns = false) {
-  let choices: StoryRequest["choices"][number][] = []
+type Choice = StoryRequest["choices"][number]
+
+export function choicesFor(rovers: Rover[], library: Primitive[], history: StoryBeat[], farm = false,
+  zones: readonly Zone[] = [], goal?: Visit["zone"]) {
+  let choices: Choice[] = []
+  const destinations = goal === undefined ? zones : zones.filter(z => z.id === goal)
+  const latest = new Map(history.map(beat => [beat.rover, beat.visit]))
+  function destination(id: number) {
+    const visit = latest.get(id)
+    if (visit?.relation === "approach" || visit?.relation === "face") return visit.zone
+    if (farm && !visit) return farmAnimals[id - 1].home
+  }
   // Two names can teach the same motion. Keep both meanings for the AI, but count them once for variety.
   const shapes = new Map(library.map(({ name, ...motion }) => [name, JSON.stringify(motion)]))
   const shape = (name: string) => shapes.get(name) ?? name
 
   // Each safe prefix is a possible action and the starting pose for the next step.
-  function extend(rover: Rover, start: Pose, prefix: string[]) {
+  function extend(rover: Rover, start: Pose, prefix: string[], crossed: readonly number[]) {
     const previous = prefix.at(-1)
     for (const movement of library) {
       if (previous && shape(movement.name) === shape(previous)) continue
       const path = planMovement(rovers, rover.id, start, movement)
       if (!path) continue
       const primitives = [...prefix, movement.name]
+      const reached = crossedZones(crossed, path, destinations)
+      const finish = path[path.length - 1]
+      const visit = visitFor(rover, finish, reached, destinations, destination(rover.id))
       const { x, y, heading } = poseAt(path, path.length - 1)
       const end = { x: Math.round(x), y: Math.round(y), heading: Math.round(heading) % 360 }
-      choices.push({ rover: rover.id, primitives, end })
-      if (primitives.length < maxSteps) extend(rover, path[path.length - 1], primitives)
+      choices.push({ rover: rover.id, primitives, end, visit, origin: placeAt(rover, zones) })
+      if (primitives.length < maxSteps) extend(rover, finish, primitives, reached)
     }
   }
-  for (const rover of rovers) extend(rover, rover, [])
+  for (const rover of rovers) extend(rover, rover, [], [])
+
+  function preferChoice(test: (choice: Choice) => boolean) {
+    const preferred = choices.filter(test)
+    if (preferred.length) choices = preferred
+    return preferred.length > 0
+  }
+  const arrives = (c: Choice) => c.visit?.relation === "arrive" || c.visit?.relation === "stay"
+  const travels = (c: Choice) => arrives(c) || c.visit?.relation === "pass" || c.visit?.relation === "approach"
+
+  // A human-selected place takes priority for the next action. A longer
+  // sequence can still get there even when its first step leads away.
+  if (goal !== undefined) {
+    choices = choices.filter(c => c.visit && c.visit.relation !== "leave")
+    if (!preferChoice(arrives) && !preferChoice(c => c.visit?.relation === "pass") &&
+        preferChoice(c => c.visit?.relation === "approach")) {
+      const nearest = Math.min(...choices.map(c => distanceToPlace(c.end, destinations[0])))
+      preferChoice(c => distanceToPlace(c.end, destinations[0]) <= nearest + 5)
+    }
+  }
 
   // In the singalong, give each available rover a verse before bringing a dancer back.
-  if (takeTurns) {
+  if (farm) {
     const danced = history.slice(1 - rovers.length).map(beat => beat.rover)
-    const waiting = choices.filter(c => !danced.includes(c.rover))
-    if (waiting.length) choices = waiting
+    preferChoice(c => !danced.includes(c.rover))
   }
 
   // Apply each preference only if it leaves a safe option across the cast.
   function prefer(test: (steps: readonly string[]) => boolean) {
-    const preferred = choices.filter(c => test(c.primitives.map(shape)))
-    if (preferred.length) choices = preferred
-    return preferred.length > 0
+    return preferChoice(c => test(c.primitives.map(shape)))
   }
   const kinds = new Map(library.map(m => [shape(m.name), m.kind]))
   const recent = history.slice(-3).map(beat => beat.primitives.map(shape))
@@ -136,12 +176,21 @@ export function choicesFor(rovers: Rover[], library: Primitive[], history: Story
   const preferDrawing = (except: string[]) =>
     prefer(steps => steps.some(step => kinds.get(step) === "path" && !except.includes(step)))
   if (!preferDrawing(used)) preferDrawing(last)
+  if (!preferChoice(travels)) preferChoice(c => !!c.visit)
+  if (goal === undefined) {
+    preferChoice(c => !!c.visit && c.visit.zone === destination(c.rover))
+    preferChoice(c => !!c.visit && c.visit.zone !== history.at(-1)?.visit?.zone)
+  }
+  // Don't tack on a turn away from a place we're still approaching.
+  preferChoice(c => c.visit?.relation !== "approach" || kinds.get(shape(c.primitives.at(-1)!)) !== "turn"
+    || destinations.some(z => z.id === c.visit?.zone && facesPlace(c.end, z)))
   prefer(steps => steps.length > 1)
   prefer(steps => steps.every((step, i) => kinds.get(step) !== "path" || steps.indexOf(step) === i))
   // Avoid stacking turns or straight runs when we can interleave different gestures.
   prefer(steps => steps.every((step, i) =>
     i === 0 || kinds.get(step) === "path" || kinds.get(step) !== kinds.get(steps[i - 1])))
   prefer(steps => !recent.some(previous => sameSequence(steps, previous)))
+  preferChoice(arrives)
   prefer(steps => steps.every(step => kinds.get(step) !== "path" || !last.includes(step)))
   prefer(steps => steps[0] !== last.at(-1))
   // A longer sequence can still repeat the previous pair of steps.

@@ -50,7 +50,7 @@ function App() {
   const [copyLabel, setCopyLabel] = useState("Copy state")
   const moveButton = useRef<HTMLButtonElement>(null)
   const moving = story.moving
-  const beat = !story.draft && !story.recording && !story.preview && story.beat
+  const beat = !story.draft && !story.recording && !story.preview && !story.placement && story.beat
   const active = selected.status === "Moving"
   const target = selected.target
   const valid = onMat(target)
@@ -81,6 +81,8 @@ function App() {
     if ((space || event.key === "Escape") && story.busy) {
       event.preventDefault()
       stop()
+    } else if (event.key === "Escape" && story.placement) {
+      story.setPlacement(undefined)
     } else if (event.key === "Escape" && story.draft) {
       story.changeDraft(null)
     } else if (event.key === "Enter" && event.target === document.body && !event.repeat) {
@@ -172,9 +174,9 @@ function App() {
           </div>
           <Playmat rovers={rovers} selected={selected} showGrid={showGrid} select={select}
             teaching={showStory ? story : undefined} place={place} aim={aim} />
-          {showStory && beat ? (
+          {showStory && beat && (story.goal === undefined || story.run) ? (
             <div className="caption" role="status">
-              <ActionLabel beat={beat} step={story.step} />
+              <ActionLabel beat={beat} step={story.step} landmarks={story.landmarks} />
               <span>{beat.narration}</span>
             </div>
           ) : <div className="hints">
@@ -184,7 +186,13 @@ function App() {
                 : story.recording ? "Release to finish the demonstration or press Esc to cancel."
                 : story.draft?.movement.kind === "turn" ? "Drag the ring around the rover to teach a turn."
                 : story.draft?.movement.kind === "move" ? "Drag the rover along its heading to set the distance."
-                : "Select a rover to preview a movement, or drag it to teach a path."}
+                : story.draft ? "Drag a rover to teach a path. Hold still to pause."
+                : story.conflict ? "Landmarks need their own space. Choose another spot or press Esc to cancel."
+                : story.placement ? `Tap the mat to place ${story.landmarks[story.placement.id]}. Press Esc to cancel.`
+                : story.goal !== undefined ? `Next action · ${story.landmarks[story.goal]}. Tap the same place to clear it.`
+                : story.unnamed ? "Drag a marker onto the mat. Your first story action will name the places."
+                : story.zones.length ? "Drag a landmark to move it. Tap it to guide the next action."
+                : "Drag a landmark onto the mat or select one and tap to place it."}
             </span> : <>
               <span><Move />Drag a rover to reposition</span>
               <span><MousePointer2 />Click the mat to set a destination</span>
@@ -198,7 +206,7 @@ function App() {
               <button aria-pressed={!showStory} onClick={() => { if (showStory) stop(); setShowStory(false) }}><Bot />Rovers</button>
             </div>
             {showStory ? (
-              <button className="tool" disabled={!story.text && !story.draft && !story.recording}
+              <button className="tool" disabled={!story.text && !story.draft && !story.recording && !story.zones.length}
                 onClick={() => { reset(); story.edit("") }}>
                 <Plus />New story
               </button>

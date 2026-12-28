@@ -11,14 +11,25 @@ export const minRobots = 2
 export const maxRobots = 6
 const RoverId = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maxRobots }))
 
-// Farm roles follow rover IDs so the mat and the narrated verse use the same animal.
+// Zone IDs index these names regardless of where the human places them.
+export const farmLandmarks = ["Barn", "Gate", "Haystack", "Pond"] as const
+export const LandmarkName = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(16))
+const LandmarkNames = Schema.Array(LandmarkName).check(Schema.isBetweenLength(4, 4))
+const ZoneId = Schema.Literals([0, 1, 2, 3])
+const Visit = Schema.Struct({
+  zone: ZoneId,
+  relation: Schema.Literals(["arrive", "approach", "pass", "stay", "leave", "face"]),
+})
+export type Visit = typeof Visit.Type
+
+// Farm roles follow rover IDs. Each animal has a favorite place for its dance.
 export const farmAnimals = [
-  { name: "Cow", sound: "Moo" },
-  { name: "Duck", sound: "Quack" },
-  { name: "Pig", sound: "Oink" },
-  { name: "Sheep", sound: "Baa" },
-  { name: "Horse", sound: "Neigh" },
-  { name: "Hen", sound: "Cluck" },
+  { name: "Cow", sound: "Moo", home: 2 },
+  { name: "Duck", sound: "Quack", home: 3 },
+  { name: "Pig", sound: "Oink", home: 0 },
+  { name: "Sheep", sound: "Baa", home: 2 },
+  { name: "Horse", sound: "Neigh", home: 1 },
+  { name: "Hen", sound: "Cluck", home: 0 },
 ] as const
 
 export const SimulatorState = Schema.Struct({
@@ -63,6 +74,8 @@ const StoryBeat = Schema.Struct({
   narration: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(500)),
   rover: RoverId,
   primitives: Sequence,
+  visit: Schema.optional(Visit),
+  landmarks: Schema.optional(LandmarkNames),
 })
 export type StoryBeat = typeof StoryBeat.Type
 
@@ -70,12 +83,16 @@ export type StoryBeat = typeof StoryBeat.Type
 const StoryRequest = Schema.Struct({
   story: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(1500)),
   farm: Schema.optional(Schema.Boolean),
+  beatNumber: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  landmarks: Schema.optional(LandmarkNames),
   history: Schema.Array(StoryBeat).check(Schema.isMaxLength(8)),
   state: SimulatorState,
   library: Schema.Array(Primitive).check(Schema.isMinLength(1)),
   choices: Schema.Array(Schema.Struct({
     rover: RoverId,
     primitives: Sequence,
+    origin: Schema.optional(ZoneId),
+    visit: Schema.optional(Visit),
     end: Schema.Struct({ x: Schema.Int, y: Schema.Int, heading: Schema.Int }),
   })).check(Schema.isMinLength(1)),
 })

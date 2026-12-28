@@ -1,12 +1,15 @@
-import type { Primitive, StoryBeat } from "@casting-cubes/contracts"
+import { farmLandmarks, type Primitive, type StoryBeat, type Visit } from "@casting-cubes/contracts"
 import { Effect, Result } from "effect"
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
 import { client } from "./client"
+import { overlaps, type Zone } from "./landmarks"
 import { poseAt, simplify, trace, type Pose } from "./motion"
 import { choicesFor, inside, perform, sameSequence, snapshot, type Rover } from "./simulation"
 
 type Draft = { movement: Primitive; original?: Primitive }
 type Run = { controller: AbortController; number: number; beat?: StoryBeat }
+type Placement = { id: Zone["id"]; preview?: Zone; conflict?: boolean }
+const unnamedPlaces = ["Place 1", "Place 2", "Place 3", "Place 4"]
 export const beatsPerPlay = 3
 export const farmRhyme = `Old MacDonald had a farm,
 E-I-E-I-O!
@@ -30,6 +33,12 @@ export function describe(movement: Primitive) {
 export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rover[]>>, selected: Rover, speed: number) {
   const [text, setText] = useState(farmRhyme)
   const isFarm = text.trim() === farmRhyme
+  const [places, setPlaces] = useState<readonly string[]>()
+  const landmarks = isFarm ? farmLandmarks : places ?? unnamedPlaces
+  const [zones, setZones] = useState<Zone[]>([])
+  const [placement, setPlacement] = useState<Placement>()
+  const conflict = placement?.conflict || (placement?.preview && overlaps(placement.preview, zones))
+  const [goal, setGoal] = useState<Visit["zone"]>()
   const [library, setLibrary] = useState<Primitive[]>([])
   const [draft, setDraft] = useState<Draft | null>(null)
   const [recording, setRecording] = useState<Primitive | null>(null)
@@ -42,7 +51,7 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
   const [error, setError] = useState("")
   const moving = rovers.some(r => r.status === "Moving")
   const busy = moving || !!run || !!preview || !!recording
-  const canPlay = !!text.trim() && !!library.length && !draft && !busy
+  const canPlay = !!text.trim() && !!library.length && !draft && !busy && !placement
   const beat = run?.beat ?? history.at(-1)
   const motion = rovers.find(r => r.motion)?.motion
   const step = motion?.ends.findIndex(end => motion.progress < end)
@@ -50,6 +59,7 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
   function cancel() {
     run?.controller.abort()
     setRun(null)
+    setPlacement(undefined)
     setRecording(null)
     cancelAnimationFrame(frame.current)
     setPreview(null)
@@ -57,6 +67,7 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
 
   function resetStage() {
     cancel()
+    setGoal(undefined)
     setHistory([])
     setDraft(null)
     setError("")
@@ -64,11 +75,36 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
 
   function edit(value: string) {
     setHistory([])
+    setPlaces(undefined)
+    setPlacement(undefined)
+    if (!value.trim() || isFarm !== (value.trim() === farmRhyme)) setZones([])
+    setGoal(undefined)
     setText(value)
     setError("")
   }
 
+  function choosePlace(zone: Visit["zone"]) {
+    if (busy || draft) return
+    setPlacement(undefined)
+    setGoal(goal === zone ? undefined : zone)
+    setError("")
+  }
+
+  function updateZone(id: Zone["id"], zone?: Zone) {
+    if (busy || draft) return
+    if (zone && overlaps(zone, zones)) {
+      setPlacement({ id, conflict: true })
+      return
+    }
+    const others = zones.filter(z => z.id !== id)
+    setZones(zone ? [...others, zone] : others)
+    if (!zone && goal === id) setGoal(undefined)
+    setPlacement(undefined)
+    setError("")
+  }
+
   function changeDraft(next: Draft | null) {
+    setPlacement(undefined)
     setDraft(next)
     setError("")
   }
@@ -98,6 +134,7 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
 
   // A demonstration preview changes only the drawing, never the published rover pose.
   function tryMove(movement: Primitive) {
+    setPlacement(undefined)
     const path = demonstration ?? trace(selected, movement)
     if (!path.every(inside)) {
       setError("This preview goes beyond the mat. Select another rover or reposition it in Rovers.")
@@ -119,10 +156,13 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
   }
 
   async function next(actors: Rover[], past: StoryBeat[], controller: AbortController, number: number) {
-    const { choices, repeatsLast } = choicesFor(actors, library, past, isFarm)
+    const target = number === 1 ? goal : undefined
+    const { choices, repeatsLast } = choicesFor(actors, library, past, isFarm, zones, target)
     if (!choices.length) {
       setRun(null)
-      setError("No taught movement fits here. Teach a turn or reposition a rover.")
+      setError(target !== undefined
+        ? `No safe move toward ${landmarks[target]}. Choose another place or teach another movement.`
+        : "No taught movement fits here. Teach a turn or reposition a rover.")
       return
     }
     if (number > 1 && repeatsLast) {
@@ -135,7 +175,8 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
     const offered = new Set(choices.flatMap(c => c.primitives))
     const payload = {
       story: text.trim(), history: past.slice(-8), state: snapshot(actors),
-      farm: isFarm,
+      beatNumber: past.length + 1,
+      farm: isFarm, landmarks: isFarm ? farmLandmarks : places,
       library: library.filter(m => offered.has(m.name)), choices,
     }
     const offline = "Can’t reach the story server. You can still teach and preview movements."
@@ -147,12 +188,15 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
         setRun(null)
         return
       }
-      const beat = result.success
-      if (!choices.some(c => c.rover === beat.rover && sameSequence(c.primitives, beat.primitives))) {
+      const { landmarks: map, ...action } = result.success
+      const choice = choices.find(c => c.rover === action.rover && sameSequence(c.primitives, action.primitives))
+      if (!choice) {
         setError("The AI chose an unavailable sequence. Try again.")
         setRun(null)
         return
       }
+      if (map && !isFarm && !places) setPlaces(map)
+      const beat = { ...action, visit: choice.visit }
       const movements = beat.primitives.map(name => library.find(m => m.name === name)!)
       setRun({ controller, number, beat })
       setRovers(current => perform(current, beat.rover, movements))
@@ -180,6 +224,7 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
       return
     }
     const past = [...history, beat]
+    setGoal(undefined)
     setHistory(past)
     if (run.number < beatsPerPlay) void next(rovers, past, run.controller, run.number + 1)
     else setRun(null)
@@ -190,7 +235,8 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
   }, [moving, run?.beat])
 
   return {
-    text, isFarm, edit, library, draft, changeDraft, save, remove, recording, setRecording, capture,
+    text, isFarm, edit, landmarks, unnamed: !isFarm && !places, zones, placement, conflict, setPlacement, updateZone, goal, choosePlace,
+    library, draft, changeDraft, save, remove, recording, setRecording, capture,
     clearError: () => setError(""),
     demonstration, preview, tryMove, history, run, beat, step, error, moving, busy, canPlay, play, cancel, resetStage,
   }

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react"
 import {
-  ArrowUp, BookOpen, Feather, Library, LoaderCircle, Music2, Pencil, Play, Plus,
+  ArrowUp, BookOpen, Feather, Library, LoaderCircle, MapPin, Music2, Pencil, Play, Plus,
   RotateCw, Route, Sparkles, Square, Trash2, X,
 } from "lucide-react"
 import type { Primitive, StoryBeat } from "@casting-cubes/contracts"
@@ -133,7 +133,9 @@ function LibraryList({ story }: { story: Story }) {
   )
 }
 
-export function ActionLabel({ beat, step }: { beat: StoryBeat; step?: number }) {
+const visitLabels = { arrive: "To", approach: "Toward", pass: "Past", stay: "At", leave: "From", face: "Facing" }
+
+export function ActionLabel({ beat, step, landmarks }: { beat: StoryBeat; step?: number; landmarks?: readonly string[] }) {
   return (
     <strong className={`actor rover-${beat.rover}`}>
       Rover {beat.rover} · {beat.primitives.map((name, i) => (
@@ -141,11 +143,16 @@ export function ActionLabel({ beat, step }: { beat: StoryBeat; step?: number }) 
           {i > 0 && " → "}<span aria-current={i === step ? "step" : undefined}>{name}</span>
         </Fragment>
       ))}
+      {beat.visit && landmarks && <small className="visit"><MapPin />
+        {visitLabels[beat.visit.relation]} {landmarks[beat.visit.zone]}
+      </small>}
     </strong>
   )
 }
 
-function StoryLog({ history, current, step }: { history: StoryBeat[]; current?: StoryBeat; step?: number }) {
+function StoryLog({ story }: { story: Story }) {
+  const { history, step, landmarks } = story
+  const current = story.run?.beat
   const list = useRef<HTMLOListElement>(null)
   useEffect(() => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight
@@ -156,7 +163,7 @@ function StoryLog({ history, current, step }: { history: StoryBeat[]; current?: 
     <ol className="log scroll" ref={list} aria-label="Story so far">
       {beats.map((beat, i) => (
         <li key={i} aria-current={beat === current ? "step" : undefined}>
-          <ActionLabel beat={beat} step={beat === current ? step : undefined} />
+          <ActionLabel beat={beat} step={beat === current ? step : undefined} landmarks={landmarks} />
           <p>{beat.narration}</p>
         </li>
       ))}
@@ -192,7 +199,7 @@ export function StoryPanel({ story, stop }: { story: Story; stop: () => void }) 
             : !!library.length && <button className="tool" disabled={busy}
                 onClick={() => story.changeDraft({ movement: blankMovement("move") })}><Plus />Teach</button>}
         </div>
-        {reading ? <StoryLog history={history} current={run?.beat} step={story.step} /> : <LibraryList story={story} />}
+        {reading ? <StoryLog story={story} /> : <LibraryList story={story} />}
         {!reading && !!history.length && <button className="tool" onClick={() => setShowLog(true)}><BookOpen />Story so far</button>}
       </div>
       <div className="performance">

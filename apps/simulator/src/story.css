@@ -12,6 +12,60 @@
 }
 .tabs button:hover, .tabs [aria-pressed="true"] .lucide { color: var(--teal) }
 .mat[data-teaching="true"] { cursor: default }
+.mat[data-placing="true"] { cursor: crosshair }
+.mat[data-placing="true"] .rover { pointer-events: none }
+.landmark { outline: none }
+.landmark[aria-disabled="false"] { cursor: grab }
+.landmark[aria-disabled="true"] { pointer-events: none }
+.landmark > rect {
+  fill: currentColor;
+  fill-opacity: .08;
+  stroke: currentColor;
+  stroke-opacity: .65;
+  stroke-width: .7;
+  stroke-dasharray: 2.7 1.8;
+}
+.mat .landmark text { fill: currentColor; font-size: 6px; font-weight: 610 }
+.landmark:hover > rect, .landmark:focus-visible > rect { fill-opacity: .16; stroke-opacity: 1 }
+.landmark:focus-visible > rect { stroke: white; stroke-width: 1.2 }
+.landmark:is([aria-pressed="true"], [data-active="true"]) > rect {
+  fill-opacity: .23;
+  stroke-opacity: 1;
+  stroke-width: 1.5;
+  stroke-dasharray: none;
+}
+.landmark[data-preview="true"] > rect { fill-opacity: .25; stroke-opacity: 1; stroke-width: 1.2 }
+.landmark[data-conflict="true"] > rect { stroke: #ff7863; fill: #f1472d; stroke-dasharray: none }
+.landmark-tray {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.landmark-tool {
+  display: flex;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.landmark-tool:has(.place:hover:enabled), .landmark-tool:has([aria-pressed="true"]) { border-color: var(--teal) }
+.landmark-tool:has([aria-pressed="true"]) { background: #edf9f7; box-shadow: 0 0 0 1px var(--teal) }
+.landmark-tool .place {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 6px 9px;
+  user-select: none;
+  touch-action: none;
+}
+.place:enabled { cursor: grab }
+.place:enabled:active { cursor: grabbing }
+.place svg { flex: none; width: 29px; height: 29px; background: #20374c; border-radius: 7px }
+.place span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.unplace { width: 32px; color: var(--muted) }
+.unplace:hover:enabled { color: #b23f2d }
+.unplace .lucide { width: 15px }
+.mat .rover-label { paint-order: stroke; stroke: #192e42; stroke-width: 1.5px; stroke-linejoin: round }
 .story { font-size: 14px; line-height: 1.5; min-width: 0 }
 .story > div { padding: 17px var(--pad); display: flex; flex-direction: column; gap: 11px }
 .story > div + div { border-top: 1px solid #e2e8ed }
@@ -113,6 +167,8 @@
 .log li { padding: 11px }
 .log li[aria-current] { background: #f0faf9; border-color: #52b5ae }
 .actor { color: #23384b; font-size: 13px; font-weight: 590 }
+.actor .visit { display: flex; align-items: center; gap: 4px; margin-top: 3px; font-size: 12px; color: var(--teal) }
+.visit .lucide { width: 13px; height: 13px }
 .actor [aria-current] { color: var(--teal); text-decoration: underline 2px; text-underline-offset: 3px }
 .log .actor::before { display: inline-block; content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px }
 .story .log p { color: #23384b; font-size: 14px; margin-top: 5px }
@@ -135,7 +191,12 @@
 @media (max-width: 920px) {
   .collection { flex-basis: 288px }
 }
+@media (max-width: 620px), (min-width: 921px) and (max-width: 1090px) {
+  .landmark-tray { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px }
+  .landmark-tool .place { padding: 5px 7px; font-size: 13px; gap: 6px }
+}
 @media (max-width: 620px) {
+  .mat .landmark text { font-size: 7.5px }
   .story textarea, .editor input:not([type=range]) { font-size: 16px }
   .story textarea { height: 138px }
   .caption { font-size: 13px; align-items: flex-start; flex-direction: column; gap: 6px }
