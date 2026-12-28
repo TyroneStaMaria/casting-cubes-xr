@@ -1,18 +1,21 @@
-import { farmAnimals, farmLandmarks, farmPurposes, storyTurns, type Primitive, type StoryBeat, type Visit } from "@casting-cubes/contracts"
+import {
+  farmAnimals, farmGate, farmLandmarks, farmPurposes, gateCount, storyTurns, type Primitive, type Visit,
+} from "@casting-cubes/contracts"
 import { Effect, Result } from "effect"
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
 import { client } from "./client"
-import { overlaps, type Zone } from "./landmarks"
+import { overlaps, placeAt, type Zone } from "./landmarks"
 import { poseAt, simplify, trace, type Pose } from "./motion"
-import { choicesFor, inside, perform, sameSequence, snapshot, type Rover } from "./simulation"
+import { choicesFor, inside, mat, perform, positionZone, sameSequence, snapshot, type Rover } from "./simulation"
 import { useStoryLog, type PlayingTurn } from "./storyLog"
+import { commitTurn, type StorySession } from "./storyMemory"
 
 type Draft = { movement: Primitive; original?: Primitive; ideas?: readonly string[] }
-type Run = { controller: AbortController; number: number; beat?: PlayingTurn }
+type Run = { controller: AbortController; beat?: PlayingTurn }
 type Placement = { id: Zone["id"]; preview?: Zone; conflict?: boolean }
 const unnamedPlaces = ["Place 1", "Place 2", "Place 3", "Place 4"]
-export const beatsPerPlay = 3
-export const farmFable = `“Who can look after the farm while I’m away?” asked Old MacDonald. “Show me how you care for each other. I’ll choose a leader at sundown.”`
+export const farmFable = `Old MacDonald read the roll. “Reach the far Gate in that order, one at a time, before dark!” A voice in the fog called the last name first.`
+const startingGate = positionZone(farmGate, { x: mat.x + mat.width / 2, y: mat.y }, true)
 
 const presets: Primitive[] = [
   { kind: "move", name: "Step forward", dots: 35 },
@@ -42,11 +45,16 @@ export function describe(movement: Primitive) {
 export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rover[]>>, selected: Rover, speed: number) {
   const [text, setText] = useState(farmFable)
   const isFarm = text.trim() === farmFable
-  const [cast, setCast] = useState<readonly string[]>()
-  const [places, setPlaces] = useState<{ names: readonly string[]; purposes?: readonly string[] }>()
-  const landmarks = isFarm ? farmLandmarks : places?.names ?? unnamedPlaces
-  const purposes = isFarm ? farmPurposes : places?.purposes
-  const [zones, setZones] = useState<Zone[]>([])
+  const [session, setSession] = useState<StorySession>({ history: [], characters: [] })
+  const { history } = session
+  const [run, setRun] = useState<Run | null>(null)
+  // Show proposed names during playback. Stop discards them with the draft.
+  const cast = run?.beat?.cast ?? session.cast
+  const landmarks = isFarm ? farmLandmarks : run?.beat?.landmarks ?? session.landmarks ?? unnamedPlaces
+  const purposes = isFarm ? farmPurposes : run?.beat?.purposes ?? session.purposes
+  const [zones, setZones] = useState<Zone[]>([startingGate])
+  const needsGate = isFarm && !zones.some(z => z.id === farmGate)
+  const reached = isFarm ? Math.min(rovers.length, gateCount(history)) : 0
   const [placement, setPlacement] = useState<Placement>()
   const conflict = placement?.conflict || (placement?.preview && overlaps(placement.preview, zones))
   const [goal, setGoal] = useState<Visit["zone"]>()
@@ -61,14 +69,12 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
   const movement = recording ?? draft?.movement
   const demonstration = useMemo(() => movement && trace(selected, movement), [selected, movement])
   const frame = useRef(0)
-  const [history, setHistory] = useState<StoryBeat[]>([])
   const log = useStoryLog()
-  const [run, setRun] = useState<Run | null>(null)
   const [error, setError] = useState("")
   const moving = rovers.some(r => r.status === "Moving")
   const busy = moving || !!run || !!preview || !!recording
   const finished = history.length >= storyTurns
-  const canPlay = !finished && !!text.trim() && !!library.length && !draft && !busy && !placement
+  const canPlay = !finished && !!text.trim() && !!library.length && !draft && !busy && !placement && !needsGate
   const beat = run?.beat ?? history.at(-1)
 
   function stepFor(id: number) {
@@ -99,19 +105,18 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
     cancel()
     setGoal(undefined)
     setPerformers([])
-    setHistory([])
+    setSession({ ...session, history: [], characters: [] })
     log.clear()
     setDraft(null)
     setError("")
   }
 
   function edit(value: string) {
-    setHistory([])
+    setSession({ history: [], characters: [] })
     log.clear()
-    setPlaces(undefined)
-    setCast(undefined)
     setPlacement(undefined)
-    if (!value.trim() || isFarm !== (value.trim() === farmFable)) setZones([])
+    const farm = value.trim() === farmFable
+    if (!value.trim() || isFarm !== farm) setZones(farm ? [startingGate] : [])
     setGoal(undefined)
     setPerformers([])
     setText(value)
@@ -229,10 +234,13 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
     tick(start)
   }
 
-  async function next(actors: Rover[], past: StoryBeat[], controller: AbortController, number: number) {
-    const target = number === 1 ? goal : undefined
-    const requested = number === 1 ? performers : []
-    const { groups, repeatsLast } = choicesFor(actors, library, past, isFarm, zones, target, requested)
+  async function next(actors: Rover[], current: StorySession, ongoing?: AbortController) {
+    const { history: past } = current
+    // A manual selection applies only to the turn started by Play or Continue.
+    const target = ongoing ? undefined : goal
+    const requested = ongoing ? [] : performers
+    const guidance = { goal: target, performers: requested }
+    const { groups, repeatsLast } = choicesFor(actors, library, past, isFarm, zones, guidance)
     if (!groups.length) {
       setRun(null)
       setError(requested.length > 1
@@ -242,20 +250,24 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
         : "No taught movement fits here. Choose another rover or teach a turn.")
       return
     }
-    if (number > 1 && repeatsLast) {
+    if (ongoing && repeatsLast) {
       setRun(null)
-      if (library.length > 1) setError("Only the last move fits here. Teach another or continue to repeat it.")
+      setError("Only the last move fits here. Teach another or continue to repeat it.")
       return
     }
+    const controller = ongoing ?? new AbortController()
     const { signal } = controller
-    setRun({ controller, number })
+    setRun({ controller })
     const choices = groups.map(group => group.map(p => p.action))
     const offered = new Set(choices.flatMap(group => group.flatMap(c => c.primitives)))
     const payload = {
       story: text.trim(), history: past, state: snapshot(actors),
       beatNumber: past.length + 1,
-      cast: cast?.slice(0, actors.length),
-      farm: isFarm, landmarks: isFarm ? farmLandmarks : places?.names, purposes, zones,
+      cast: current.cast?.slice(0, actors.length),
+      characters: current.characters.filter(c => actors.some(r => r.id === c.rover)),
+      guidance,
+      farm: isFarm, landmarks: isFarm ? farmLandmarks : current.landmarks, purposes: isFarm ? farmPurposes : current.purposes,
+      zones: zones.map(z => ({ ...z, occupants: actors.filter(r => placeAt(r, zones) === z.id).map(r => r.id) })),
       library: library.filter(m => offered.has(m.name)), choices,
     }
     const offline = "Can’t reach the story server. You can still teach and preview movements."
@@ -267,7 +279,7 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
         setRun(null)
         return
       }
-      const { landmarks: map, cast: roles, plot, narration, actions, change, evidenceTurn, model, usage } = result.success
+      const { actions } = result.success
       const group = groups.find(plans => plans.length === actions.length && plans.every(({ action }, i) =>
         action.rover === actions[i].rover && sameSequence(action.primitives, actions[i].primitives)))
       if (!group) {
@@ -275,14 +287,12 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
         setRun(null)
         return
       }
-      if (map && !isFarm && !places) setPlaces({ names: map, purposes: result.success.purposes })
-      if (roles && !isFarm) setCast(roles)
       const beat = {
-        narration, plot, change, evidenceTurn, model, usage, start: payload.state,
-        actions: group.map(({ action: { rover, primitives, departure, visit, proximity } }) =>
-          ({ rover, primitives, departure, visit, proximity })),
+        ...result.success, start: payload.state,
+        actions: group.map(({ action: { rover, primitives, departure, visit, proximity, witnesses } }) =>
+          ({ rover, primitives, departure, visit, proximity, witnesses })),
       }
-      setRun({ controller, number, beat })
+      setRun({ controller, beat })
       setRovers(current => perform(current, group))
     } catch {
       if (signal.aborted) return
@@ -295,27 +305,26 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
     if (!canPlay) return
     if (window.matchMedia("(max-width: 920px)").matches) window.scrollTo(0, 0)
     setError("")
-    void next(rovers, history, new AbortController(), 1)
+    void next(rovers, session)
   }
 
   // A shared turn counts once, only after every performer arrives.
   const finishBeat = useEffectEvent(() => {
     if (!run?.beat || run.controller.signal.aborted) return
-    const { actions, narration, plot, change, evidenceTurn } = run.beat
-    if (actions.some(action => rovers.find(r => r.id === action.rover)?.status !== "Arrived")) {
+    const completed = commitTurn(session, run.beat, rovers, zones, landmarks)
+    if (!completed) {
       setRun(null)
       setError("Movement interrupted. The story stopped.")
       return
     }
-    const past = [...history, { actions, narration, plot, change, evidenceTurn }]
     log.record({
-      opening: text.trim(), turn: run.beat, history: past, end: snapshot(rovers),
+      opening: text.trim(), turn: run.beat, history: completed.history, end: snapshot(rovers),
       roleFor, landmarks, purposes, zones, goal, manual: performers.length > 0, speed, library, describe,
     })
     setGoal(undefined)
     setPerformers([])
-    setHistory(past)
-    if (past.length < storyTurns && run.number < beatsPerPlay) void next(rovers, past, run.controller, run.number + 1)
+    setSession(completed)
+    if (completed.history.length < storyTurns) void next(rovers, completed, run.controller)
     else setRun(null)
   })
 
@@ -324,8 +333,8 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
   }, [moving, run?.beat])
 
   return {
-    text, isFarm, edit, roleFor, landmarks, purposes, unnamed: !isFarm && !places, zones, placement, conflict, setPlacement, updateZone, goal, choosePlace,
-    availablePresets, addPresets,
+    text, isFarm, edit, roleFor, landmarks, purposes, unnamed: landmarks === unnamedPlaces, zones, placement, conflict, setPlacement, updateZone, goal, choosePlace,
+    availablePresets, addPresets, reached, needsGate,
     rovers, performers, setPerformers, finished,
     library, draft, changeDraft, rename, suggestNames, naming: !!naming, save, remove, recording, setRecording, capture,
     clearError: () => setError(""),

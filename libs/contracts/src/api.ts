@@ -14,6 +14,10 @@ const RoverId = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maxRobo
 // Zone IDs index these names regardless of where the human places them.
 export const farmLandmarks = ["Barn", "Gate", "Haystack", "Pond"] as const
 export const farmPurposes = ["Meet & decide", "Take turns", "Find shelter", "Share water"] as const
+export const farmGate = 1
+export const GateSignal = Schema.Literals(["Call back", "Use a silent sign"])
+export type GateSignal = typeof GateSignal.Type
+export const signalTurn = 3
 export const LandmarkName = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(16))
 const LandmarkNames = Schema.Array(LandmarkName).check(Schema.isBetweenLength(4, 4))
 const ZoneId = Schema.Literals([0, 1, 2, 3])
@@ -81,6 +85,7 @@ export type Sample = typeof Sample.Type
 
 export const storyTurns = 12
 export const maxSteps = 3
+export const encounterRange = 65
 const Sequence = Schema.Array(Name).check(Schema.isBetweenLength(1, maxSteps))
 export const maxRoleLength = 12
 export const RoleName = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(maxRoleLength))
@@ -88,10 +93,11 @@ export const RoleName = Schema.String.check(Schema.isPattern(/\S/), Schema.isMax
 const Cast = Schema.Array(RoleName).check(Schema.isBetweenLength(minRobots, maxRobots))
 
 // One decision per completed turn. An empty open field means the problem is solved.
-const Detail = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(120))
+const Detail = Schema.String.check(Schema.isPattern(/\S/), Schema.isBetweenLength(1, 120))
 export const StoryChange = Schema.Struct({
   actor: RoverId,
   other: RoverId,
+  kind: Schema.optional(Schema.Literals(["invitation", "deed"])),
   motive: Detail,
   deed: Detail,
   effect: Detail,
@@ -100,19 +106,43 @@ export const StoryChange = Schema.Struct({
 })
 export type StoryChange = typeof StoryChange.Type
 
+// Only the actor and an addressed witness can change their outlook on each other.
+const Outlook = Schema.Struct({ goal: Detail, feeling: Detail, belief: Detail })
+const Perspective = Schema.Struct({ ...Outlook.fields, relationship: Schema.String.check(Schema.isMaxLength(120)) })
+export const Perspectives = Schema.Struct({ actor: Perspective, other: Schema.NullOr(Perspective) })
+export const Dialogue = Schema.String.check(Schema.isMaxLength(180))
+const CharacterMemory = Schema.Struct({
+  rover: RoverId,
+  outlook: Schema.optional(Outlook),
+  relationships: Schema.Array(Schema.Struct({ other: RoverId, view: Detail })).check(Schema.isMaxLength(maxRobots - 1)),
+  memories: Schema.Array(Schema.Struct({
+    turn: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: storyTurns })),
+    kind: Schema.Literals(["did", "saw"]),
+    actor: RoverId,
+    primitives: Sequence,
+    at: Schema.optional(LandmarkName),
+    deed: Schema.optional(Detail),
+    words: Schema.optional(Dialogue),
+  })).check(Schema.isMaxLength(storyTurns * maxRobots)),
+})
+export type CharacterMemory = typeof CharacterMemory.Type
+
+const RoverIds = Schema.Array(RoverId).check(Schema.isMaxLength(maxRobots))
 const action = {
   rover: RoverId,
   primitives: Sequence,
   departure: Schema.optional(ZoneId),
   visit: Schema.optional(Visit),
   proximity: Schema.optional(Proximity),
+  witnesses: Schema.optional(RoverIds),
 }
 const StoryBeat = Schema.Struct({
   narration: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(800)),
-  // The first farm turn keeps the fable's conflict and intended lesson across requests.
+  // The first farm turn keeps the mystery and its first clue across requests.
   plot: Schema.optional(Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(320))),
+  // The performing animal's decision becomes part of the story only on arrival.
+  gateSignal: Schema.optional(GateSignal),
   change: Schema.optional(StoryChange),
-  evidenceTurn: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: storyTurns - 1 }))),
   actions: Schema.Array(Schema.Struct(action)).check(Schema.isBetweenLength(1, maxRobots)),
   landmarks: Schema.optional(LandmarkNames),
   purposes: Schema.optional(LandmarkNames),
@@ -120,11 +150,24 @@ const StoryBeat = Schema.Struct({
 })
 export type StoryBeat = typeof StoryBeat.Type
 
-// Generation details belong in the local review, outside the next prompt.
+// Roll call follows rover IDs. Only one new arrival can count per completed turn.
+export function gateCount(history: readonly Pick<StoryBeat, "actions">[]) {
+  let count = 0
+  for (const { actions } of history) {
+    const arrivals = actions.filter(a => a.visit?.zone === farmGate && a.visit.relation === "arrive")
+    if (arrivals.length === 1 && arrivals[0].rover === count + 1) count++
+  }
+  return count
+}
+
+// Proposed perspectives stay out of shared history and the review log.
 const StoryResult = Schema.Struct({
   ...StoryBeat.fields,
+  change: StoryChange,
+  perspectives: Perspectives,
+  words: Schema.optional(Dialogue),
   model: Schema.String,
-  usage: Schema.optional(Schema.Struct({ input: Schema.Int, output: Schema.Int })),
+  usage: Schema.optional(Schema.Struct({ input: Schema.Int, output: Schema.Int, calls: Schema.Int })),
 })
 export type StoryResult = typeof StoryResult.Type
 
@@ -148,10 +191,12 @@ const StoryRequest = Schema.Struct({
   landmarks: Schema.optional(LandmarkNames),
   purposes: Schema.optional(LandmarkNames),
   zones: Schema.optional(Schema.Array(Schema.Struct({
-    id: ZoneId, x: Schema.Int, y: Schema.Int,
+    id: ZoneId, x: Schema.Int, y: Schema.Int, occupants: Schema.optional(RoverIds),
   })).check(Schema.isMaxLength(4))),
+  guidance: Schema.optional(Schema.Struct({ performers: RoverIds, goal: Schema.optional(ZoneId) })),
   cast: Schema.optional(Cast),
   history: Schema.Array(StoryBeat).check(Schema.isMaxLength(storyTurns - 1)),
+  characters: Schema.optional(Schema.Array(CharacterMemory).check(Schema.isMaxLength(maxRobots))),
   state: SimulatorState,
   library: Schema.Array(Primitive).check(Schema.isMinLength(1)),
   choices: Schema.Array(Choice).check(Schema.isMinLength(1)),

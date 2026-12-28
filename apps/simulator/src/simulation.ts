@@ -1,4 +1,7 @@
-import { farmAnimals, maxRobots, maxSteps, minRobots, storyTurns, type Primitive, type Proximity, type SimulatorState, type StoryBeat, type StoryChange, type StoryRequest, type Visit } from "@casting-cubes/contracts"
+import {
+  encounterRange, farmAnimals, farmGate, gateCount, maxRobots, maxSteps, minRobots, signalTurn, storyTurns,
+  type Primitive, type Proximity, type SimulatorState, type StoryBeat, type StoryChange, type StoryRequest, type Visit,
+} from "@casting-cubes/contracts"
 import { crossedZones, distanceToPlace, facesPlace, placeAt, visitFor, zoneSize, type Zone } from "./landmarks"
 import { poseAt, signedTurn, trace, type Pose } from "./motion"
 import { clearance, closestPass, passing, routeAround } from "./routing"
@@ -29,7 +32,8 @@ export function snapshot(rovers: Rover[]): SimulatorState {
 const starts = [
   { x: 215, y: 298 }, { x: 285, y: 298 },
   { x: 150, y: 250 }, { x: 350, y: 250 },
-  { x: 215, y: 202 }, { x: 285, y: 202 },
+  // Keep the approach to the far end clear for the farm Gate.
+  { x: 150, y: 180 }, { x: 350, y: 180 },
 ]
 
 export function resizeRovers(rovers: Rover[], count: number): Rover[] {
@@ -38,7 +42,7 @@ export function resizeRovers(rovers: Rover[], count: number): Rover[] {
   while (next.length < count) {
     const id = next.length + 1
     const { x, y } = starts.find(point => !occupied(next, id, point))!
-    const target = id === 1 ? { x: 174, y: 205 } : id === 2 ? { x: 326, y: 205 } : { x, y: y - 35 }
+    const target = id === 1 ? { x: 174, y: 205 } : id === 2 ? { x: 326, y: 205 } : bounded(x, y - 35)
     next.push({ id, x, y, heading: 270, status: "Idle", target })
   }
   return next
@@ -61,13 +65,14 @@ export function bounded(x: number, y: number): Point {
   }
 }
 
-export function positionZone(id: Zone["id"], { x, y }: Point): Zone {
+export function positionZone(id: Zone["id"], { x, y }: Point, farm = false): Zone {
   const halfWidth = zoneSize.width / 2
   const halfHeight = zoneSize.height / 2
   return {
     id,
     x: Math.round(Math.max(limits.x.min + halfWidth, Math.min(x, limits.x.max - halfWidth))),
-    y: Math.round(Math.max(limits.y.min + halfHeight, Math.min(y, limits.y.max - halfHeight))),
+    y: farm && id === farmGate ? limits.y.min + halfHeight
+      : Math.round(Math.max(limits.y.min + halfHeight, Math.min(y, limits.y.max - halfHeight))),
   }
 }
 
@@ -147,7 +152,7 @@ function join(group: Plan[], options: Candidate[], offset: number) {
 // Give the narrator one salient encounter, including a stationary listener.
 // Measure the synchronized routes so a pass isn't mistaken for a reunion.
 function encounter(group: Plan[], rovers: Rover[], zones: readonly Zone[], focus?: StoryChange, recent?: StoryChange) {
-  const near = 65
+  const near = encounterRange
   const priority = { meet: 6, part: 6, pass: 5, near: 4, closer: 3, farther: 2, apart: 1 }
   let best: { plan: Plan; proximity: Proximity; score: number } | undefined
   const seen = new Set<number>()
@@ -187,11 +192,15 @@ function encounter(group: Plan[], rovers: Rover[], zones: readonly Zone[], focus
 }
 
 export function choicesFor(rovers: Rover[], library: Primitive[], history: StoryBeat[], farm = false,
-  zones: readonly Zone[] = [], goal?: Visit["zone"], performers: number[] = []) {
+  zones: readonly Zone[] = [], guidance?: StoryRequest["guidance"]) {
+  const { goal, performers = [] } = guidance ?? {}
   const actors = performers.length ? rovers.filter(r => performers.includes(r.id)) : rovers
   const all: Candidate[] = []
   const towardGoal: Candidate[] = []
   const destinations = goal === undefined ? zones : zones.filter(z => z.id === goal)
+  const gate = farm ? zones.find(z => z.id === farmGate) : undefined
+  const next = gate ? gateCount(history) + 1 : undefined
+  const occupiedGate = gate && rovers.some(r => distanceToPlace(r, gate) === 0)
   const past = history.flatMap(beat => beat.actions)
   const focus = history[0]?.change
   const current = history.at(-1)?.change
@@ -201,6 +210,7 @@ export function choicesFor(rovers: Rover[], library: Primitive[], history: Story
   const latest = new Map(past.map(action => [action.rover, action.visit]))
   const appearances = (id: number) => past.filter(action => action.rover === id).length
   function destination(id: number) {
+    if (id === next) return farmGate
     if (central(id) && current?.open && setting !== undefined && zones.some(z => z.id === setting)) return setting
     const visit = latest.get(id)
     if (visit?.relation === "approach" || visit?.relation === "face") return visit.zone
@@ -225,17 +235,23 @@ export function choicesFor(rovers: Rover[], library: Primitive[], history: Story
       const primitives = [...prefix, movement.name]
       const reached = crossedZones(crossed, path, zones)
       const finish = path[path.length - 1]
+      const origin = placeAt(rover, zones)
+      const at = placeAt(finish, zones)
+      // A helper's route must stay outside, even in the middle of a drawing.
+      // Clear an occupied gate on a separate turn before the next animal enters.
+      if (gate && origin !== farmGate && reached.includes(farmGate) &&
+          (rover.id !== next || occupiedGate || at !== farmGate)) continue
       const visit = visitFor(rover, finish, reached, zones, destination(rover.id))
       const { x, y, heading } = poseAt(path, path.length - 1)
       const end = { x: Math.round(x), y: Math.round(y), heading: Math.round(heading) % 360 }
       const route = [...segments, path]
-      const origin = placeAt(rover, zones)
-      const departure = origin !== undefined && placeAt(finish, zones) !== origin ? origin : undefined
+      const departure = origin !== undefined && at !== origin ? origin : undefined
       const candidate = { rover: rover.id, primitives, end, visit, origin, departure, segments: route }
       all.push(candidate)
-      if (goal !== undefined) {
+      if (goal !== undefined && (!gate || at !== farmGate || goal === farmGate)) {
         const target = visitFor(rover, finish, reached, destinations)
         if (target && target.relation !== "leave") towardGoal.push({ ...candidate, visit: target })
+        else if (gate && goal === farmGate && departure === farmGate) towardGoal.push(candidate)
       }
       if (primitives.length < maxSteps) extend(rover, finish, primitives, reached, route)
     }
@@ -257,13 +273,39 @@ export function choicesFor(rovers: Rover[], library: Primitive[], history: Story
   }
   let choices = goal === undefined ? all : towardGoal
 
-  function preferChoice(test: (choice: Choice) => boolean) {
+  function preferChoice(test: (choice: Candidate) => boolean) {
     const preferred = choices.filter(test)
     if (preferred.length) choices = preferred
     return preferred.length > 0
   }
   const arrives = (c: Choice) => c.visit?.relation === "arrive" || c.visit?.relation === "stay"
   const travels = (c: Choice) => arrives(c) || c.visit?.relation === "pass" || c.visit?.relation === "approach"
+  const entersGate = (c: Choice) => c.visit?.zone === farmGate && c.visit.relation === "arrive"
+
+  if (gate && next && next <= rovers.length && (goal === undefined || goal === farmGate)) {
+    // Spread Auto arrivals through the story, leaving the last turn for the payoff.
+    // A human can call the next animal sooner. Helpers can still act between arrivals.
+    const due = history.length + 1 >= Math.floor((storyTurns - 1) * next / rovers.length)
+    if (occupiedGate) {
+      if (preferChoice(c => c.departure === farmGate)) {
+        preferChoice(c => rovers.every(r => r.id < next || r.id === c.rover || distance(c.end, r) >= encounterRange))
+        const space = Math.max(...choices.map(c => distanceToPlace(c.end, gate)))
+        preferChoice(c => distanceToPlace(c.end, gate) >= Math.min(clearance, space - 3))
+      }
+    } else if (due || goal === farmGate || performers.includes(next)) {
+      if (preferChoice(entersGate)) {
+        // Stop just inside the gate so the animal can clear the approach next turn.
+        const entry = Math.min(...choices.map(c => distance(c.segments[0][0], c.end)))
+        preferChoice(c => distance(c.segments[0][0], c.end) <= entry + 5)
+      } else if (preferChoice(c => c.rover === next)) {
+        preferChoice(c => distance(c.segments[0][0], c.end) >= 12)
+        const nearest = Math.min(...choices.map(c => distance(c.end, gate)))
+        preferChoice(c => distance(c.end, gate) <= nearest + 2)
+      }
+    } else {
+      preferChoice(c => !entersGate(c))
+    }
+  }
 
   // The lead follows the human-selected place. Partners keep their own visits.
   if (goal !== undefined) {
@@ -339,10 +381,22 @@ export function choicesFor(rovers: Rover[], library: Primitive[], history: Story
   const shared = history.filter(beat => beat.actions.length > 1).length
   const together = shared * 2 < history.length
   const count = performers.length || (finale ? actors.length : together ? Math.min(2 + shared % 2, actors.length) : 1)
-  const partners = count === 1 ? [] : actors.map(({ id }) => {
-    const options = preferProgress(all.filter(c => c.rover === id))
+  const partners = count === 1 ? [] : actors.map(rover => {
+    const { id } = rover
+    let options = preferProgress(all.filter(c => c.rover === id && (!gate || !entersGate(c))))
+    // While the gate clears, let the next animal get ready. Other helpers
+    // should neither crowd the exit nor drift out of reach of their turn.
+    if (gate && next && next <= rovers.length && !performers.length) {
+      const nearest = Math.min(...options.map(c => distance(c.end, gate)))
+      const ready = options.filter(c => {
+        if (id === next) return distance(c.end, gate) <= nearest + 2
+        if (id < next) return distanceToPlace(c.end, gate) >= clearance
+        return distance(c.end, gate) <= distance(rover, gate) && distanceToPlace(c.end, gate) >= 20
+      })
+      if (ready.length) options = ready
+    }
     return { id, options: [...options.filter(c => c.primitives.length === 1), ...sample(options.filter(c => c.primitives.length > 1), 16)] }
-  }).sort((a, b) => appearances(a.id) - appearances(b.id))
+  }).sort((a, b) => a.id === next ? -1 : b.id === next ? 1 : appearances(a.id) - appearances(b.id))
   function assemble(lead: Candidate, index: number) {
     const group = [plan(lead)]
     for (const { id, options } of partners) {
@@ -378,6 +432,23 @@ export function choicesFor(rovers: Rover[], library: Primitive[], history: Story
   // Different gestures can express different intentions at the same place.
   if (options.length < limit) options.push(...sample(groups.filter(g => !options.includes(g)), limit - options.length))
   groups = options
+  // Keep every in-range observer on the short menu, even if a different pair
+  // won the caption. The paths count as evidence only after the group arrives.
+  for (const group of groups) {
+    for (const plan of group) {
+      const witnesses = rovers.filter(r => r.id !== plan.action.rover &&
+        closestPass(plan.motion.path, group.find(p => p.action.rover === r.id)?.motion.path ?? [r]) <= encounterRange)
+      plan.action = { ...plan.action, witnesses: witnesses.map(r => r.id) }
+    }
+  }
+  // Act on the signal from the last completed turn using an offered safe route.
+  const gateSignal = history.at(-1)?.gateSignal
+  if (gate && gateSignal && history.length === signalTurn) {
+    const signals = groups.filter(([{ action }]) => gateSignal === "Call back"
+      ? action.witnesses?.length
+      : action.primitives.some(name => turns.has(name)))
+    if (signals.length) groups = signals
+  }
   const previous = history.at(-1)?.actions
   const repeatsLast = previous?.length === size && groups.every(group => group.every(({ action }) =>
     previous.some(p => p.rover === action.rover && sameSequence(p.primitives.map(shape), action.primitives.map(shape)))))

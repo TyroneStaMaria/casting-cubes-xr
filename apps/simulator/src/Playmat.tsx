@@ -1,4 +1,5 @@
 import { memo, useId, useRef, type PointerEvent } from "react"
+import { farmGate } from "@casting-cubes/contracts"
 import { X } from "lucide-react"
 import { placeAt, zoneSize, type Zone } from "./landmarks"
 import { addSample, localOffset, signedTurn, type Pose } from "./motion"
@@ -225,7 +226,7 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
       offset: zone ? { x: zone.x - start.x, y: zone.y - start.y } : { x: 0, y: 0 },
     }
     event.currentTarget.setPointerCapture(event.pointerId)
-    teaching.setPlacement({ id, preview: source === "mat" ? positionZone(id, start) : undefined })
+    teaching.setPlacement({ id, preview: source === "mat" ? positionZone(id, start, teaching.isFarm) : undefined })
   }
 
   function movePlace(event: PointerEvent, done = false) {
@@ -246,7 +247,7 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
       teaching.setPlacement(done ? undefined : { id })
       return
     }
-    const zone = positionZone(id, { x: x + current.offset.x, y: y + current.offset.y })
+    const zone = positionZone(id, { x: x + current.offset.x, y: y + current.offset.y }, teaching.isFarm)
     if (done) teaching.updateZone(id, zone)
     else teaching.setPlacement({ id, preview: zone })
   }
@@ -293,7 +294,7 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
   function move(event: PointerEvent<SVGSVGElement>, done = false) {
     if (teaching && placement && !placing.current && !done && event.pointerType === "mouse") {
       const { id } = placement
-      teaching.setPlacement({ id, preview: positionZone(id, toMat(event, event.currentTarget)) })
+      teaching.setPlacement({ id, preview: positionZone(id, toMat(event, event.currentTarget), teaching.isFarm) })
       return
     }
     if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
@@ -402,10 +403,13 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
         const purpose = teaching.purposes?.[id]
         const active = placement?.id === id
         const action = `${zone ? "Reposition" : "Place"} ${name}`
+        const hint = teaching.isFarm && id === farmGate
+          ? "Drag along the top edge or use Left and Right, then Enter."
+          : "Drag onto the mat or select and tap. Arrow keys to position, Enter to place."
         return (
           <div className="landmark-tool" key={id}>
             <button className="place" disabled={disabled} aria-label={action} aria-description={purpose} aria-pressed={active}
-              title={`${action}${purpose ? ` · ${purpose}` : ""} · Drag onto the mat or select and tap. Arrow keys to position, Enter to place.`}
+              title={`${action}${purpose ? ` · ${purpose}` : ""} · ${hint}`}
               onPointerDown={event => beginPlace(event, id, "tray")}
               onPointerMove={event => movePlace(event)} onPointerUp={event => movePlace(event, true)}
               onLostPointerCapture={endPlacementDrag}
@@ -423,7 +427,7 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
                 setPlacement({ id, preview: positionZone(id, {
                   x: x + (key === "ArrowLeft" ? -5 : key === "ArrowRight" ? 5 : 0),
                   y: y + (key === "ArrowUp" ? -5 : key === "ArrowDown" ? 5 : 0),
-                }) })
+                }, teaching.isFarm) })
               }}>
               <svg viewBox="-20 -20 40 40" aria-hidden="true" color={placeColors[id]}>
                 <LandmarkIcon index={teaching.isFarm ? id : undefined} />

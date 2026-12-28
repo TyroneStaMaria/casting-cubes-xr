@@ -1,4 +1,7 @@
-import { storyTurns, type Primitive, type StoryBeat, type StoryLog, type StoryResult, type SimulatorState, type Visit } from "@casting-cubes/contracts"
+import {
+  gateCount, storyTurns, type Primitive, type StoryBeat,
+  type StoryLog, type StoryResult, type SimulatorState, type Visit,
+} from "@casting-cubes/contracts"
 import { Effect, Result } from "effect"
 import { useRef, useState } from "react"
 import { client } from "./client"
@@ -29,7 +32,7 @@ function pose({ x, y, heading }: Pose) {
 // Freeze the names, movement definitions and board as they were during this turn.
 function appendTurn(previous: StoryLog | undefined, review: Review): StoryLog {
   const { opening, turn, history, end, roleFor, library, describe, landmarks, purposes, zones, goal, manual, speed } = review
-  const { start, actions, narration, plot, change, evidenceTurn, model, usage } = turn
+  const { start, actions, narration, plot, change, model, usage } = turn
   const movements = new Map(library.map(m => [m.name, m]))
   const describeStep = (name: string) => `${name} (${describe(movements.get(name)!)})`
   const time = new Date().toISOString()
@@ -39,7 +42,7 @@ function appendTurn(previous: StoryLog | undefined, review: Review): StoryLog {
     `## Turn ${history.length} of ${storyTurns} · ${actions.length === 1 ? "Solo" : `${actions.length} together`}`,
     "", narration, "",
   ]
-  for (const { rover, primitives, departure, visit, proximity } of actions) {
+  for (const { rover, primitives, departure, visit, proximity, witnesses } of actions) {
     const from = start.rovers.find(r => r.id === rover)!
     const to = end.rovers.find(r => r.id === rover)!
     const role = roleFor(rover)
@@ -52,24 +55,25 @@ function appendTurn(previous: StoryLog | undefined, review: Review): StoryLog {
       const place = sharedPlace === undefined ? "" : ` · together at ${landmarks[sharedPlace]}`
       lines.push(`  - Distance to ${partner} · ${relation} · start ${before}, closest ${closest}, end ${after} dots${place}`)
     }
+    if (witnesses?.length) {
+      const heard = turn.words && change.actor === rover && witnesses.includes(change.other)
+      lines.push(`  - Saw movement · ${witnesses.map(roleFor).join(", ")}${heard ? ` · Heard words · ${roleFor(change.other)}` : ""}`)
+    }
   }
   const places = zones.map(z => `${landmarks[z.id]} (${z.x}, ${z.y})${purposes ? ` · ${purposes[z.id]}` : ""}`).join(", ")
   lines.push("", [
     manual ? "Selected performers" : "Auto", goal !== undefined && `Target · ${landmarks[goal]}`,
     `${speed} dots/s`, places,
   ].filter(Boolean).join(" · "), "", [
-    time, model, usage && `${usage.input} input tokens · ${usage.output} output tokens`,
+    time, model, usage && `${usage.calls} calls · ${usage.input} input tokens · ${usage.output} output tokens`,
   ].filter(Boolean).join(" · "), "")
   if (plot) lines.push(`**Fable outline** — ${plot}`, "")
+  if (turn.gateSignal) lines.push(`**Signal chosen** · ${roleFor(change.actor)} · ${turn.gateSignal}`, "")
   if (change) {
     lines.push(`**Decision** · ${roleFor(change.actor)} → ${roleFor(change.other)}`,
-      `- Motive · ${change.motive}`, `- Deed · ${change.deed}`, `- Effect · ${change.effect}`)
+      `- Motive · ${change.motive}`, `- ${change.kind === "invitation" ? "Invitation" : "Deed"} · ${change.deed}`, `- Effect · ${change.effect}`)
     if (change.cost) lines.push(`- Gave up · ${change.cost}`)
     lines.push(`- Still unresolved · ${change.open || "Nothing"}`, "")
-  }
-  if (evidenceTurn) {
-    const deed = history[evidenceTurn - 1].change!
-    lines.push(`**Leadership decision** · ${roleFor(deed.actor)} · Turn ${evidenceTurn} · ${deed.deed}`, "")
   }
   for (const name of new Set(actions.flatMap(a => a.primitives))) {
     const m = movements.get(name)!
@@ -85,6 +89,10 @@ function appendTurn(previous: StoryLog | undefined, review: Review): StoryLog {
     }
     lines.push("## Review", "", `${solo} solo turns · ${history.length - solo} shared turns`, "",
       ...Array.from(counts, ([name, count]) => `- ${name} × ${count}`), "")
+    if (history.some(beat => beat.gateSignal)) {
+      const reached = end.rovers.slice(0, gateCount(history)).map(r => roleFor(r.id))
+      lines.push(`**Gate arrivals** · ${reached.length} of ${end.rovers.length} · ${reached.join(" → ") || "None"}`, "")
+    }
   }
   return { filename, markdown: lines.join("\n") }
 }

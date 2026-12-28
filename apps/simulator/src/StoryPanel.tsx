@@ -5,7 +5,7 @@ import {
 } from "lucide-react"
 import { storyTurns, type Primitive, type StoryBeat } from "@casting-cubes/contracts"
 import { movementNames } from "./movementNames"
-import { beatsPerPlay, blankMovement, describe, farmFable, type useStory } from "./useStory"
+import { blankMovement, describe, farmFable, type useStory } from "./useStory"
 
 type Story = ReturnType<typeof useStory>
 
@@ -184,7 +184,9 @@ function StoryLog({ story }: { story: Story }) {
     <ol className="log scroll" ref={list} aria-label="Story so far">
       {beats.map((beat, i) => (
         <li key={i} aria-current={beat === current ? "step" : undefined}>
-          <small className="turn-number">Turn {i + 1}{i + 1 === storyTurns && story.finished && " · The end"}</small>
+          <small className="turn-number">Turn {i + 1}
+            {beat.gateSignal && beat.change && ` · ${story.roleFor(beat.change.actor)} chose to ${beat.gateSignal.toLowerCase()}`}
+            {i + 1 === storyTurns && story.finished && " · The end"}</small>
           <ActionLabel beat={beat} story={story} />
           <p>{beat.narration}</p>
         </li>
@@ -235,6 +237,19 @@ export function StoryPanel({ story, stop, reset }: { story: Story; stop: () => v
         </div>
         <textarea id="story" maxLength={1500} value={story.text} readOnly={busy}
           onChange={e => story.edit(e.target.value)} placeholder="Write your own opening or use the farm fable…" />
+        {story.isFarm && <div className="roll-call" aria-live="polite">
+          <div className="row-heading">
+            <span>Gate · {story.reached} of {story.rovers.length} arrived</span>
+            <b>{story.reached === story.rovers.length ? "All arrived"
+              : finished ? "Time’s up" : `${story.roleFor(story.reached + 1)} next`}</b>
+          </div>
+          <ol aria-label="Gate order">
+            {story.rovers.map(({ id }, i) =>
+              <li key={id} aria-current={i === story.reached ? "step" : undefined}>
+                {i < story.reached && "✓ "}{story.roleFor(id)}
+              </li>)}
+          </ol>
+        </div>}
       </div>
       <div className="collection">
         <div className="row-heading">
@@ -266,7 +281,8 @@ export function StoryPanel({ story, stop, reset }: { story: Story; stop: () => v
             {run.beat && run.beat.actions.length > 1 && ` · ${run.beat.actions.length} rovers`}</p>
             : error ? <p className="story-error">{error}</p>
             : finished ? <p className="ending"><strong>The end</strong> · {storyTurns} of {storyTurns} turns complete</p>
-            : !library.length ? <p>Tell a story in {storyTurns} turns, up to {beatsPerPlay} per Play.</p>
+            : story.needsGate ? <p>Place the Gate on the mat to play the farm story.</p>
+            : !library.length ? <p>Play all {storyTurns} turns in one go. Stop anytime.</p>
             : <p>Turn {history.length + 1} of {storyTurns} · Pick who moves together.</p>}
         </div>
         {!run && !finished && !!library.length && <PerformerPicker story={story} />}
