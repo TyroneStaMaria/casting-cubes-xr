@@ -24,30 +24,30 @@ Run `pnpm dev` to start the simulator and backend together. Open the local URL p
 
 The browser controls movement. It sends the mat and rover state to the backend up to four times per second during motion and refreshes it every ten seconds while idle. Click **Connected** to inspect the latest snapshot. If the backend is unavailable, **Local only** appears and the controls keep working. The simulator retries every five seconds and sends the current state when it reconnects.
 
-- Drag either rover to place it directly. Select a rover on the mat or in the **Rovers** panel.
-- Click the mat or enter X and Y to preview a destination. Press **Enter** or **Move** to start. The speed slider applies to both rovers.
-- Press **Esc** or **Stop all** to interrupt motion or cancel a pending story turn. **Space** also works outside the story text field. **Reset** restores both starting positions and the default speed.
-- In **Rovers**, **Copy state** copies the mat dimensions and both rover positions, headings, and statuses as JSON.
+- In **Human-led**, teach reusable movements and let the AI choose how to perform a story. You can teach and preview movements offline.
+- Use **Robots** above the playmat to choose 2–6 robots while idle. Adding robots uses free spaces. Reducing the count removes the highest numbers first. The remaining robots stay in place, and the story and taught movements are preserved.
+- In **Rovers**, drag a rover to reposition it, or click the mat or enter X and Y to preview a destination. Press **Enter** or **Move** to start. The speed slider applies to every rover. **Copy state** copies the mat dimensions and all rover positions, headings, and statuses as JSON.
+- Press **Esc** or **Stop all** to interrupt a recording, preview, AI request, or movement. **Space** also works outside text and number inputs. **Reset** restores starting positions and the default speed, clears the story history, and keeps the robot count, opening and saved movements.
 
-The mat uses the Unity scene’s dot coordinates. Destinations range from X 120 to 380 and Y 164 to 336. Headings increase clockwise from 0° pointing right. Manual destinations use straight paths. Story actions can also include turns and curves. The simulator checks the mat boundary and rover clearance throughout each move.
+The mat uses the Unity scene’s dot coordinates. Destinations range from X 120 to 380 and Y 164 to 336. Headings increase clockwise from 0° pointing right. Manual destinations use straight paths. The simulator checks the mat boundary and rover clearance throughout each move.
 
 Run `pnpm build:simulator` for a production build in `apps/simulator/dist/`. Run `pnpm typecheck` to check the workspace.
 
-### Storytelling
+### Human-led storytelling
 
-Copy [apps/server/.env.example](apps/server/.env.example) to `apps/server/.env` and set `OPENAI_API_KEY`. The file is ignored by Git. The server defaults to `gpt-5.4-mini`. Set `OPENAI_MODEL` to use another [Responses API model with Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs/). Start or restart both apps with `pnpm dev`. The manual simulator works without a key.
+For AI storytelling, copy [apps/server/.env.example](apps/server/.env.example) to `apps/server/.env` and set `OPENAI_API_KEY`. The file is ignored by Git. The server defaults to `gpt-5.4-mini`. Set `OPENAI_MODEL` to use another [Responses API model with Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs/). Start or restart both apps with `pnpm dev`.
 
-1. Open **Story**. Write as **Narrator**, **Rover 1**, or **Rover 2**. You can introduce names and roles in the opening scene.
-2. Drag either rover or use **Rovers** to move it and return to **Story**. You can send movement alone, text alone, or both. Wait for motion to finish, then choose **Send turn** or press **Enter**. **Shift+Enter** inserts a line break.
-3. The co-writer adds one beat. Dialogue appears over the speaker and in the transcript. The simulator plays any movement using the current speed and collision checks. You take the next turn. Taking manual control during a request cancels the reply and keeps your draft.
+1. In **Human-led**, teach a movement. Choose **Move** to drag a rover forward or backward along its heading, **Rotate** to drag the ring around it, or **Draw** to trace a path with pauses. You can also enter a distance or angle. Negative values mean backward or left.
+2. Optionally name the movement to suggest its purpose, such as *Sneak* or *Look around*. **Preview** tries it on the selected rover without changing the mat state. Choose **Save movement**, then **Teach** to add another. Any rover can use a saved movement relative to its current heading.
+3. Start with **Old MacDonald’s farm** or write your own opening. In the built-in rhyme, the robots take turns as a cow, duck, pig, sheep, horse and hen. Each verse describes the animal’s dance and ends with its call and *E-I-E-I-O!* Editing the opening switches to your own story. Choose **Farm rhyme** to restore the song.
+4. Choose **Play story**. The AI combines two or three taught movements into a single narrated action for one rover whenever possible. For example, *Forward → Turn right → Forward* takes a corner. The caption and **Story so far** highlight the current step. Each step starts where the previous one ended, facing the new direction.
+5. Playback pauses after up to three actions. Open **Movements** to change the library or choose **Continue story** for up to three more actions. Stopping cancels the rest of the sequence, leaves the rovers in place and keeps only completed actions. Editing the opening clears the history. **New story** also clears the opening and resets the mat. Saved movements last until you reload the page.
 
-**New story** clears the transcript and draft, leaving the rovers in place. **Reset** resets the mat and keeps the transcript. Reloading the page clears the session.
+The simulator gives underused drawings priority, even when a drawing fits only as a solo movement. It favors varied combinations and avoids sequences from the last three actions when alternatives fit. If only the previous action fits, playback pauses so you can teach another movement or explicitly repeat it with **Continue story**.
 
-Each turn uses four OpenAI calls. The **interpreter** combines the human's words with each moved rover's start and end positions. The **narrator** writes a story beat and a private cue. The **dialogue** and **movement** agents then work in parallel from that cue.
+Teaching and **Preview** ignore other rovers. You can draw through a rover or end on top of it. The teal guide shows the gesture you save. During the story, the guide shows the actual route, including detours around other rovers. The planner aims for 15 extra dots beyond the 33-dot minimum between rover centers and can reduce that extra gap in tight spaces. Playback still blocks off-mat paths, occupied endpoints and routes with no safe passage.
 
-The movement agent can choose one action per rover or leave either still. The browser combines straight travel, circular arcs and in-place rotation to perform solo actions and interactions between the two simulated rovers. Action names stay out of the controls and transcript. Dragging a rover, setting a destination or pressing **Stop all** interrupts the performance and discards the remaining motion.
-
-The browser sends the current mat, human contribution, opening exchange and up to nine subsequent recent exchanges. The backend passes this context to OpenAI with `store: false`. The turn design draws on [Toyteller's two-way link between text and movement](https://arxiv.org/pdf/2501.13284#page=5), [PlayWrite's interpretation of dialogue and motion](https://damassets.autodesk.net/content/dam/autodesk/www/pdfs/chi26c-sub5685-cam-i16.pdf#page=7), [PuppetLine's limited action vocabulary](https://hcirxiv.org/2026.iui.64/) and [CoStage's mapping of characters to robots](https://arkxlab.github.io/projects_collection/CoStage.html).
+Before each action the browser sends the opening, up to eight completed actions, the current mat state, the relevant movement definitions and safe sequences with their predicted end poses. A drawn path has up to 64 timed samples. The backend asks OpenAI to select and narrate one sequence using `store: false`. The browser checks the selection against the offered sequences and continues checking for collisions during playback.
 
 ## Backend
 
@@ -58,7 +58,7 @@ The server listens on `127.0.0.1:3000` by default. Set the `HOST` and `PORT` env
 - [GET /health](http://127.0.0.1:3000/health) returns `{"status":"ok"}`.
 - `PUT /simulator/state` replaces the single in-memory snapshot with the same JSON shown by **Copy state**.
 - [GET /simulator/state](http://127.0.0.1:3000/simulator/state) returns the latest snapshot or `null` before the first update. Restarting the server clears the snapshot.
-- `POST /story/turn` accepts `{ history, human, state }` and returns `{ narration, dialogue, moves }`. The server keeps no transcript. If generation is unavailable, it returns a `503` with a message and the simulator keeps the draft.
+- `POST /story/next` accepts `{ story, history, state, library, choices }` and returns `{ rover, primitives, narration }` for one action. Setting the optional `farm` flag requests a rhyming couplet and the selected animal’s chorus. Each choice has a rover ID, an ordered list of one to three primitive names and an end pose. The library defines each movement by signed distance in dots, signed angle in degrees, or timed path samples relative to the rover. If the AI is unavailable, the server returns a `503`.
 - [GET /openapi.json](http://127.0.0.1:3000/openapi.json) returns the OpenAPI specification generated from [the shared Effect HttpApi contract](libs/contracts/src/api.ts).
 
 Vite forwards browser requests under `/api/` to `http://127.0.0.1:3000/`, stripping the prefix. A separate static host needs the same proxy for connected mode.

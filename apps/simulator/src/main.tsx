@@ -1,20 +1,20 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
+import { maxRobots, minRobots } from "@casting-cubes/contracts"
 import {
-  BookOpen, Bot, Check, Copy, CornerDownLeft, Grid2x2, MousePointer2, Move, Navigation,
+  BookOpen, Bot, Check, Copy, CornerDownLeft, Grid2x2, Hand, MousePointer2, Move, Navigation,
   Plus, RotateCcw, Square, Target,
 } from "lucide-react"
 import { Playmat, RoverBody } from "./Playmat"
 import { ServerStatus } from "./ServerStatus"
-import { SpeechBubble, StoryPanel } from "./StoryPanel"
+import { ActionLabel, StoryPanel } from "./StoryPanel"
+import { defaultSpeed } from "./motion"
 import { useStory } from "./useStory"
 import {
-  advance, initialRovers, limits, mat, occupied, onMat, snapshot, stopAll, type Point, type Rover,
+  advance, limits, mat, occupied, onMat, resizeRovers, snapshot, stopAll, type Point, type Rover,
 } from "./simulation"
 import "./style.css"
 import "./story.css"
-
-const defaultSpeed = 80
 
 function RoverRow({ rover, selected, select }: {
   rover: Rover; selected: boolean; select: () => void
@@ -40,16 +40,17 @@ function RoverRow({ rover, selected, select }: {
 }
 
 function App() {
-  const [rovers, setRovers] = useState(initialRovers)
+  const [rovers, setRovers] = useState(() => resizeRovers([], minRobots))
   const [selection, select] = useState(1)
   const [speed, setSpeed] = useState(defaultSpeed)
   const [showGrid, setShowGrid] = useState(true)
   const [showStory, setShowStory] = useState(true)
-  const story = useStory(rovers, setRovers)
+  const selected = rovers.find(r => r.id === selection)!
+  const story = useStory(rovers, setRovers, selected, speed)
   const [copyLabel, setCopyLabel] = useState("Copy state")
   const moveButton = useRef<HTMLButtonElement>(null)
-  const selected = rovers.find(r => r.id === selection)!
-  const moving = rovers.some(r => r.status === "Moving")
+  const moving = story.moving
+  const beat = !story.draft && !story.recording && !story.preview && story.beat
   const active = selected.status === "Moving"
   const target = selected.target
   const valid = onMat(target)
@@ -75,11 +76,13 @@ function App() {
   }
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    const editing = event.target instanceof HTMLTextAreaElement && !event.target.readOnly
+    const editing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
     const space = event.code === "Space" && !editing
-    if ((space || event.key === "Escape") && (moving || story.pending)) {
+    if ((space || event.key === "Escape") && story.busy) {
       event.preventDefault()
       stop()
+    } else if (event.key === "Escape" && story.draft) {
+      story.changeDraft(null)
     } else if (event.key === "Enter" && event.target === document.body && !event.repeat) {
       moveButton.current?.click()
     }
@@ -99,22 +102,27 @@ function App() {
 
   function place(id: number, point: Point) {
     if (occupied(rovers, id, point)) {
-      if (story.pending || rovers.some(r => r.motion)) stop()
+      if (story.run || rovers.some(r => r.motion)) stop()
       return
     }
-    story.recordMove(id)
     update(id, { ...point, status: "Idle" })
   }
 
   function aim(point: Point) {
     story.cancel()
-    setShowStory(false)
     update(selection, { target: point, status: "Idle" })
+  }
+
+  function changeCount(count: number) {
+    if (story.busy) return
+    setRovers(resizeRovers(rovers, count))
+    if (selection > count) select(1)
+    story.clearError()
   }
 
   function reset() {
     story.resetStage()
-    setRovers(initialRovers())
+    setRovers(resizeRovers([], rovers.length))
     select(1)
     setSpeed(defaultSpeed)
   }
@@ -150,44 +158,62 @@ function App() {
         <section>
           <div className="toolbar">
             <h1>Playmat <span>{mat.width} × {mat.height} dots</span></h1>
+            <label className="robot-count">
+              Robots
+              <select value={rovers.length} disabled={story.busy}
+                onChange={event => changeCount(Number(event.target.value))}>
+                {Array.from({ length: maxRobots - minRobots + 1 }, (_, i) =>
+                  <option key={i} value={i + minRobots}>{i + minRobots}</option>)}
+              </select>
+            </label>
             <button className="tool" onClick={() => setShowGrid(!showGrid)} aria-pressed={showGrid}>
               <Grid2x2 />Grid <span className="switch" />
             </button>
           </div>
-          <div className="stage">
-            <Playmat rovers={rovers} selected={selected} showGrid={showGrid} select={select}
-              showTarget={!showStory} place={place} aim={aim} />
-            {story.speech && <SpeechBubble line={story.speech} rovers={rovers} />}
-          </div>
-          <div className="hints">
-            <span><Move />Drag a rover to reposition</span>
-            <span><MousePointer2 />Click the mat to set a destination</span>
-          </div>
+          <Playmat rovers={rovers} selected={selected} showGrid={showGrid} select={select}
+            teaching={showStory ? story : undefined} place={place} aim={aim} />
+          {showStory && beat ? (
+            <div className="caption" role="status">
+              <ActionLabel beat={beat} step={story.step} />
+              <span>{beat.narration}</span>
+            </div>
+          ) : <div className="hints">
+            {showStory ? <span role="status"><Hand />
+              {story.preview ? `Previewing on Rover ${selection} · Esc to stop`
+                : story.run ? "Choosing the next story action…"
+                : story.recording ? "Release to finish the demonstration or press Esc to cancel."
+                : story.draft?.movement.kind === "turn" ? "Drag the ring around the rover to teach a turn."
+                : story.draft?.movement.kind === "move" ? "Drag the rover along its heading to set the distance."
+                : "Select a rover to preview a movement, or drag it to teach a path."}
+            </span> : <>
+              <span><Move />Drag a rover to reposition</span>
+              <span><MousePointer2 />Click the mat to set a destination</span>
+            </>}
+          </div>}
         </section>
         <section className="inspector">
           <div className="toolbar">
             <div className="tabs">
-              <button aria-pressed={showStory} onClick={() => setShowStory(true)}><BookOpen />Story</button>
-              <button aria-pressed={!showStory} onClick={() => setShowStory(false)}><Bot />Rovers</button>
+              <button aria-pressed={showStory} onClick={() => setShowStory(true)}><BookOpen />Human-led</button>
+              <button aria-pressed={!showStory} onClick={() => { if (showStory) stop(); setShowStory(false) }}><Bot />Rovers</button>
             </div>
             {showStory ? (
-              <button className="tool" disabled={!story.history.length && !story.pending && !story.human.moves.length && !story.text}
-                onClick={() => { story.newStory(); setRovers(stopAll) }}>
+              <button className="tool" disabled={!story.text && !story.draft && !story.recording}
+                onClick={() => { reset(); story.edit("") }}>
                 <Plus />New story
               </button>
             ) : <button className="tool" onClick={copyState} aria-live="polite">
               {copyLabel === "Copied" ? <Check /> : <Copy />}{copyLabel}
             </button>}
           </div>
-          {showStory ? <StoryPanel story={story} moving={moving} /> : <div className="panel">
-            <div className="rows">
+          {showStory ? <StoryPanel story={story} stop={stop} /> : <div className="panel">
+            <div className={rovers.length > 2 ? "rows compact" : "rows"}>
               {rovers.map(r => <RoverRow key={r.id} rover={r} selected={selection === r.id}
                 select={() => select(r.id)} />)}
             </div>
             <form onSubmit={event => {
               event.preventDefault()
               if (valid && !taken && !atTarget && !active) {
-                story.recordMove(selection)
                 update(selection, { status: "Moving" })
               }
             }}>

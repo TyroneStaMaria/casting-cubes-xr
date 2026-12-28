@@ -4,7 +4,7 @@ import { NodeHttpServer, NodeRuntime } from "@effect/platform-node"
 import { Config, Effect, Layer, Ref } from "effect"
 import { HttpRouter } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
-import { storyTurn } from "./story.ts"
+import { nextBeat } from "./story.ts"
 
 const system = HttpApiBuilder.group(Api, "system", (handlers) =>
   handlers.handle("health", () => Effect.succeed({ status: "ok" as const })),
@@ -20,7 +20,7 @@ const simulator = HttpApiBuilder.group(Api, "simulator", (handlers) =>
 )
 
 const story = HttpApiBuilder.group(Api, "story", (handlers) =>
-  handlers.handle("turn", ({ payload }) => storyTurn(payload)),
+  handlers.handle("next", ({ payload }) => nextBeat(payload)),
 )
 
 const httpServer = NodeHttpServer.layerConfig(createServer, {

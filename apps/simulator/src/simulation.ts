@@ -1,5 +1,6 @@
-import type { Action, SimulatorState, StoryInput, StoryReply } from "@casting-cubes/contracts"
-import { curve, linear, poseAt, spin, trace, type MetaAction, type Pose } from "./motion"
+import { maxRobots, maxSteps, minRobots, type Primitive, type SimulatorState, type StoryBeat, type StoryRequest } from "@casting-cubes/contracts"
+import { poseAt, trace, type Pose } from "./motion"
+import { clearance, routeAround } from "./routing"
 
 // Simple Position ID mat, in the same dots as the Unity Playground scene.
 export const mat = { x: 98, y: 142, width: 304, height: 216, margin: 22 }
@@ -10,9 +11,8 @@ export const limits = {
 
 export type Point = { x: number; y: number }
 export type Rover = SimulatorState["rovers"][number] & {
-  id: 1 | 2
   target: Point
-  motion?: { path: Pose[]; progress: number }
+  motion?: { path: Pose[]; progress: number; ends: number[] }
 }
 
 export function snapshot(rovers: Rover[]): SimulatorState {
@@ -24,11 +24,23 @@ export function snapshot(rovers: Rover[]): SimulatorState {
   }
 }
 
-export function initialRovers(): Rover[] {
-  return [
-    { id: 1, x: 219, y: 298, heading: 270, status: "Idle", target: { x: 174, y: 205 } },
-    { id: 2, x: 281, y: 298, heading: 270, status: "Idle", target: { x: 326, y: 205 } },
-  ]
+// More than two clearances apart, so an existing rover can occupy at most one spot.
+const starts = [
+  { x: 215, y: 298 }, { x: 285, y: 298 },
+  { x: 150, y: 250 }, { x: 350, y: 250 },
+  { x: 215, y: 202 }, { x: 285, y: 202 },
+]
+
+export function resizeRovers(rovers: Rover[], count: number): Rover[] {
+  if (!Number.isInteger(count) || count < minRobots || count > maxRobots) return rovers
+  const next = rovers.slice(0, count)
+  while (next.length < count) {
+    const id = next.length + 1
+    const { x, y } = starts.find(point => !occupied(next, id, point))!
+    const target = id === 1 ? { x: 174, y: 205 } : id === 2 ? { x: 326, y: 205 } : { x, y: y - 35 }
+    next.push({ id, x, y, heading: 270, status: "Idle", target })
+  }
+  return next
 }
 
 export function distance(a: Point, b: Point) {
@@ -48,7 +60,7 @@ export function bounded(x: number, y: number): Point {
   }
 }
 
-function inside({ x, y }: Point) {
+export function inside({ x, y }: Point) {
   return x >= limits.x.min && x <= limits.x.max && y >= limits.y.min && y <= limits.y.max
 }
 
@@ -57,70 +69,8 @@ export function onMat(point: Point) {
 }
 
 // Approximate each cube by its turning circle, including the corners.
-const clearance = 33
 export function occupied(rovers: Rover[], id: number, point: Point) {
   return rovers.some(other => other.id !== id && distance(point, other) < clearance)
-}
-
-export function humanMoves(before: Rover[], rovers: Rover[]): StoryInput["moves"] {
-  return before.flatMap(start => {
-    const rover = rovers.find(r => r.id === start.id)!
-    const from = { x: Math.round(start.x), y: Math.round(start.y) }
-    const to = { x: Math.round(rover.x), y: Math.round(rover.y) }
-    return distance(from, to) ? [{ rover: rover.id, from, to }] : []
-  })
-}
-
-const center = { x: mat.x + mat.width / 2, y: mat.y + mat.height / 2 }
-const turnBy = (degrees: number) => (degrees + 540) % 360 - 180
-
-// Plan from the actor's current pose. Relative actions never move the partner implicitly.
-function primitives(action: Action, rover: Rover, other: Pose, sharedGap: boolean): MetaAction[] | null {
-  const bearing = heading(rover, other)
-  const face = spin(turnBy(bearing - rover.heading))
-  const inward = heading(rover, center)
-  const side = turnBy(inward - bearing) < 0 ? 1 : -1
-  const gap = distance(rover, other)
-  const room = Math.max(0, gap - clearance - 2) / (sharedGap ? 2 : 1)
-
-  function goTo(point: Point) {
-    const dots = distance(rover, point)
-    return dots < 0.01 ? [] : [spin(turnBy(heading(rover, point) - rover.heading)), linear(Math.min(45, dots))]
-  }
-
-  switch (action) {
-    case "straight": return [linear(45, 0.75)]
-    case "run": return [linear(80)]
-    case "turn": return [spin(90)]
-    case "spin": return [spin(360)]
-    case "curve": return [curve(32, turnBy(inward - rover.heading) < 0 ? -90 : 90)]
-    case "meander": return [curve(20, 50), curve(20, -100), curve(20, 50)]
-    case "face": return [face]
-    case "approach": return [face, linear(Math.min(45, room), 0.75)]
-    case "retreat": return [face, linear(-45)]
-    case "chase": return [face, linear(Math.min(80, room), 0.9)]
-    case "follow": {
-      const angle = other.heading * Math.PI / 180
-      const behind = { x: other.x - 48 * Math.cos(angle), y: other.y - 48 * Math.sin(angle) }
-      return goTo(behind)
-    }
-    case "avoid": return [spin(turnBy(bearing - side * 90 - rover.heading)), curve(40, -side * 60)]
-    case "examine":
-    case "encircle": {
-      // Turn tangent to the orbit, then turn back to look at the partner.
-      const edge = Math.min(other.x - limits.x.min, limits.x.max - other.x,
-        other.y - limits.y.min, limits.y.max - other.y)
-      const radius = action === "examine" ? 44 : Math.min(48, edge - 1)
-      if (radius < clearance + 1) return null
-      return [face, linear(gap - radius), spin(-side * 90),
-        curve(radius, side * (action === "examine" ? 45 : 360)), spin(side * 90)]
-    }
-    case "left": return goTo({ x: limits.x.min, y: rover.y })
-    case "right": return goTo({ x: limits.x.max, y: rover.y })
-    case "up": return goTo({ x: rover.x, y: limits.y.min })
-    case "down": return goTo({ x: rover.x, y: limits.y.max })
-    case "center": return goTo(center)
-  }
 }
 
 function finish(rover: Rover, status: Rover["status"]): Rover {
@@ -132,30 +82,95 @@ export function stopAll(rovers: Rover[]) {
   return rovers.map(r => r.status === "Moving" ? finish(r, "Stopped") : r)
 }
 
-export function actOut(rovers: Rover[], moves: StoryReply["moves"]): Rover[] {
-  if (rovers.some(r => r.status === "Moving")) return rovers
-  const actions = rovers.map(r => moves.find(m => m.rover === r.id)?.action)
-  const sharedGap = actions.every(a => a === "approach" || a === "chase")
-  const paths = rovers.map((r, i) => {
-    const action = actions[i]
-    if (!action) return
-    const steps = primitives(action, r, rovers[1 - i], sharedGap)
-    return steps && trace(r, steps)
-  })
-  return rovers.map((rover, i) => {
-    let path = paths[i]
-    if (path === undefined) return rover
-    const action = actions[i]
-    // Pursuit aims at the partner's planned pose for this beat.
-    const partnerEnd = paths[1 - i]?.at(-1)
-    if ((action === "follow" || action === "chase") && partnerEnd && !sharedGap) {
-      path = trace(rover, primitives(action, rover, partnerEnd, false)!)
+// Only story choices and playback adapt the demonstration to other rovers.
+function planMovement(rovers: Rover[], id: number, start: Pose, movement: Primitive) {
+  const obstacles = rovers.filter(other => other.id !== id)
+  return routeAround(trace(start, movement), obstacles, inside, movement.kind === "move" && movement.dots < 0)
+}
+
+export function sameSequence(a: readonly string[], b: readonly string[]) {
+  return a.length === b.length && a.every((name, i) => name === b[i])
+}
+
+export function choicesFor(rovers: Rover[], library: Primitive[], history: StoryBeat[], takeTurns = false) {
+  let choices: StoryRequest["choices"][number][] = []
+  // Two names can teach the same motion. Keep both meanings for the AI, but count them once for variety.
+  const shapes = new Map(library.map(({ name, ...motion }) => [name, JSON.stringify(motion)]))
+  const shape = (name: string) => shapes.get(name) ?? name
+
+  // Each safe prefix is a possible action and the starting pose for the next step.
+  function extend(rover: Rover, start: Pose, prefix: string[]) {
+    const previous = prefix.at(-1)
+    for (const movement of library) {
+      if (previous && shape(movement.name) === shape(previous)) continue
+      const path = planMovement(rovers, rover.id, start, movement)
+      if (!path) continue
+      const primitives = [...prefix, movement.name]
+      const { x, y, heading } = poseAt(path, path.length - 1)
+      const end = { x: Math.round(x), y: Math.round(y), heading: Math.round(heading) % 360 }
+      choices.push({ rover: rover.id, primitives, end })
+      if (primitives.length < maxSteps) extend(rover, path[path.length - 1], primitives)
     }
-    if (!path || (!partnerEnd && occupied(rovers, rover.id, path[path.length - 1]))) {
-      return { ...rover, status: "Blocked", target: bounded(rover.x, rover.y) }
+  }
+  for (const rover of rovers) extend(rover, rover, [])
+
+  // In the singalong, give each available rover a verse before bringing a dancer back.
+  if (takeTurns) {
+    const danced = history.slice(1 - rovers.length).map(beat => beat.rover)
+    const waiting = choices.filter(c => !danced.includes(c.rover))
+    if (waiting.length) choices = waiting
+  }
+
+  // Apply each preference only if it leaves a safe option across the cast.
+  function prefer(test: (steps: readonly string[]) => boolean) {
+    const preferred = choices.filter(c => test(c.primitives.map(shape)))
+    if (preferred.length) choices = preferred
+    return preferred.length > 0
+  }
+  const kinds = new Map(library.map(m => [shape(m.name), m.kind]))
+  const recent = history.slice(-3).map(beat => beat.primitives.map(shape))
+  const last = recent.at(-1) ?? []
+  const hasNewAction = prefer(steps => !sameSequence(steps, last))
+  // Give a fresh drawing a turn even when it only fits as a solo movement.
+  const used = recent.flat()
+  const preferDrawing = (except: string[]) =>
+    prefer(steps => steps.some(step => kinds.get(step) === "path" && !except.includes(step)))
+  if (!preferDrawing(used)) preferDrawing(last)
+  prefer(steps => steps.length > 1)
+  prefer(steps => steps.every((step, i) => kinds.get(step) !== "path" || steps.indexOf(step) === i))
+  // Avoid stacking turns or straight runs when we can interleave different gestures.
+  prefer(steps => steps.every((step, i) =>
+    i === 0 || kinds.get(step) === "path" || kinds.get(step) !== kinds.get(steps[i - 1])))
+  prefer(steps => !recent.some(previous => sameSequence(steps, previous)))
+  prefer(steps => steps.every(step => kinds.get(step) !== "path" || !last.includes(step)))
+  prefer(steps => steps[0] !== last.at(-1))
+  // A longer sequence can still repeat the previous pair of steps.
+  prefer(steps => steps.every((step, i) =>
+    i === 0 || !last.some((prev, j) => prev === steps[i - 1] && last[j + 1] === step)))
+  prefer(steps => steps.some(step => !used.includes(step)))
+  if (recent.at(-2)?.length === last.length) prefer(steps => steps.length !== last.length)
+
+  // Keep the model's menu short while sampling across actors and starting moves.
+  const limit = 24
+  const menu = choices.length <= limit ? choices
+    : Array.from({ length: limit }, (_, i) => choices[Math.floor(i * choices.length / limit)])
+  return { choices: menu, repeatsLast: !hasNewAction }
+}
+
+export function perform(rovers: Rover[], id: number, movements: Primitive[]): Rover[] {
+  if (rovers.some(r => r.status === "Moving")) return rovers
+  return rovers.map(rover => {
+    if (rover.id !== id) return rover
+    let path: Pose[] = [rover]
+    const ends: number[] = []
+    for (const movement of movements) {
+      const segment = planMovement(rovers, id, path[path.length - 1], movement)
+      if (!segment) return { ...rover, status: "Blocked" }
+      path = path.concat(segment.slice(1))
+      ends.push(path.length - 1)
     }
     const end = path[path.length - 1]
-    return { ...rover, target: bounded(end.x, end.y), status: "Moving", motion: { path, progress: 0 } }
+    return { ...rover, target: bounded(end.x, end.y), status: "Moving", motion: { path, progress: 0, ends } }
   })
 }
 
@@ -164,7 +179,7 @@ function step(rover: Rover, dots: number): Rover {
     const { path, progress } = rover.motion
     const end = Math.min(path.length - 1, progress + dots)
     const moved = { ...rover, ...poseAt(path, end) }
-    return end === path.length - 1 ? finish(moved, "Arrived") : { ...moved, motion: { path, progress: end } }
+    return end === path.length - 1 ? finish(moved, "Arrived") : { ...moved, motion: { ...rover.motion, progress: end } }
   }
 
   const { x, y, target } = rover
@@ -181,12 +196,15 @@ function step(rover: Rover, dots: number): Rover {
 
 export function advance(rovers: Rover[], seconds: number, speed: number) {
   const next = [...rovers]
-  // Advance both actors at most one dot at a time, even on a slow frame.
+  // Advance every actor at most one dot at a time, even on a slow frame.
   for (let budget = speed * seconds; budget > 0; budget -= 1) {
     for (const [index, rover] of next.entries()) {
       if (rover.status !== "Moving") continue
       const moved = step(rover, Math.min(1, budget))
-      next[index] = !inside(moved) || occupied(next, rover.id, moved) ? finish(rover, "Blocked") : moved
+      if (!inside(moved) || occupied(next, rover.id, moved)) {
+        next[index] = finish(rover, "Blocked")
+        if (rover.motion) return stopAll(next)
+      } else next[index] = moved
     }
   }
   return next
