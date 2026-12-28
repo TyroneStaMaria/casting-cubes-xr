@@ -81,7 +81,7 @@ kbd {
 main {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(325px, 28vw, 372px);
-  gap: clamp(20px, 2.25vw, 36px);
+  column-gap: clamp(20px, 2.25vw, 36px);
   padding-block: clamp(24px, 4.4vh, 48px);
 }
 .toolbar { margin-bottom: 16px; height: 34px }
@@ -135,7 +135,8 @@ h1 span { font-size: 14px; color: var(--muted); letter-spacing: -.01em; font-wei
 .hints { height: 47px; font-size: 13px; color: #536477; gap: 24px }
 .hints span { gap: 7px }
 .hints .lucide { color: #728295; width: 15px }
-.inspector { display: flex; flex-direction: column; padding-bottom: 47px }
+.caption, .hints { grid-area: 2 / 1 }
+.inspector { display: flex; flex-direction: column }
 .panel {
   display: flex;
   flex-direction: column;
@@ -256,7 +257,6 @@ input[type=range]::-webkit-slider-thumb {
   .wrap { max-width: 740px }
   main { grid-template-columns: 1fr; gap: 12px; padding: 20px 0 32px }
   .bar { height: 66px }
-  .inspector { padding: 0 }
   .rows { grid-template-columns: 1fr 1fr }
   .toolbar { margin-bottom: 10px }
   .brand span, kbd { display: none }

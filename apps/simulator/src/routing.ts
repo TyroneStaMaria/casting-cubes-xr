@@ -4,10 +4,30 @@ import type { Point } from "./simulation"
 // Two turning circles, plus a preferred gap between them for passing.
 export const clearance = 33
 const margin = 15
-const passing = clearance + margin
+export const passing = clearance + margin
 
 function squared(a: Point, b: Point) {
   return (a.x - b.x) ** 2 + (a.y - b.y) ** 2
+}
+
+// Both paths spend one speed unit per sample. Between samples their relative
+// position traces a line, even after the shorter path has come to rest.
+export function closestPass(a: Pose[], b: Pose[]) {
+  let nearest = squared(a[0], b[0])
+  for (let i = 1; i < Math.max(a.length, b.length); i++) {
+    const from = a[i - 1] ?? a.at(-1)!
+    const other = b[i - 1] ?? b.at(-1)!
+    const x = from.x - other.x
+    const y = from.y - other.y
+    const dx = (a[i] ?? from).x - (b[i] ?? other).x - x
+    const dy = (a[i] ?? from).y - (b[i] ?? other).y - y
+    const length2 = dx * dx + dy * dy
+    if (!length2) continue
+    const t = Math.max(0, Math.min(1, -(x * dx + y * dy) / length2))
+    nearest = Math.min(nearest, (x + t * dx) ** 2 + (y + t * dy) ** 2)
+    if (nearest < clearance ** 2) break
+  }
+  return Math.sqrt(nearest)
 }
 
 // Check the whole chord. A rover already inside the extra margin may move

@@ -1,5 +1,4 @@
 import { memo, useId, useRef, type PointerEvent } from "react"
-import { farmAnimals } from "@casting-cubes/contracts"
 import { X } from "lucide-react"
 import { placeAt, zoneSize, type Zone } from "./landmarks"
 import { addSample, localOffset, signedTurn, type Pose } from "./motion"
@@ -85,8 +84,9 @@ function Landmarks({ story, occupied }: { story: ReturnType<typeof useStory>; oc
         <g key={id} className="landmark" data-zone={id} transform={`translate(${x} ${y})`}
           data-preview={preview?.id === id} data-conflict={preview?.id === id && story.conflict}
           color={placeColors[id]}
-          role="button" aria-label={`Guide next action to ${landmarks[id]}`} aria-pressed={goal === id}
-          aria-disabled={!enabled} tabIndex={enabled ? 0 : -1} data-active={run?.beat?.visit?.zone === id}
+          role="button" aria-label={`Guide next turn to ${landmarks[id]}`} aria-pressed={goal === id}
+          aria-disabled={!enabled || story.finished} tabIndex={enabled && !story.finished ? 0 : -1}
+          data-active={run?.beat?.actions.some(a => a.departure === id || a.visit?.zone === id)}
           onKeyDown={event => {
             if (event.key === "Enter" || event.key === " ") {
               event.preventDefault()
@@ -133,7 +133,7 @@ function Grid() {
 const Guide = memo(function Guide({ path, turning }: { path: Pose[]; turning: boolean }) {
   const start = path[0]
   const end = path[path.length - 1]
-  const color = path.every(inside) ? "#6fe7dc" : "#ffa293"
+  const color = path.every(inside) ? "currentColor" : "#ffa293"
   if (turning) {
     const ring = path.map(p => {
       const a = p.heading * Math.PI / 180
@@ -214,7 +214,6 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
   const draft = teaching?.draft?.movement
   const movement = recording ?? draft
   const demonstration = teaching?.demonstration ?? teaching?.preview?.path
-  const guide = demonstration ?? rovers.find(r => r.motion)?.motion?.path
   const labelGap = movement?.kind === "turn" ? 35 : 25
 
   function beginPlace(event: PointerEvent, id: Zone["id"], source: PlaceDrag["source"]) {
@@ -333,12 +332,19 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
     else teaching.setRecording(next)
   }
 
-  const pose = teaching?.preview?.pose ?? (recording && guide?.at(-1))
+  const pose = teaching?.preview?.pose ?? (recording && demonstration?.at(-1))
   // Draw the teaching rover on top, even when the gesture crosses another rover.
   const displayed = demonstration
     ? [...rovers.filter(r => r.id !== selected.id), { ...selected, ...pose }]
     : rovers
   const occupied = displayed.map(r => teaching && !demonstration && !placement ? placeAt(r, teaching.zones) : undefined)
+  // Make room for the labels of dancers immediately below, especially when
+  // the lower dancer's label has flipped above it near the mat edge.
+  const above = displayed.map((r, i) => r.y + labelGap > (occupied[i] === undefined ? 350 : 341)
+    || (!demonstration && r.y > 185 && displayed.some(other =>
+      other.y > r.y && other.y - r.y < 60 && Math.abs(other.x - r.x) < 28)))
+  const performers = teaching?.run ? teaching.run.beat?.actions.map(a => a.rover)
+    : demonstration ? undefined : teaching?.performers
   const playmat = (
     <svg ref={board} className="mat" data-teaching={!!teaching} data-placing={!!placement}
       viewBox={`${mat.x} ${mat.y} ${mat.width} ${mat.height}`}
@@ -354,7 +360,10 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
       <rect x={limits.x.min} y={limits.y.min} width={mat.width - 2 * mat.margin}
         height={mat.height - 2 * mat.margin} rx="2" className="boundary" />
       <path className="corners" d="M120 172v-6q0-2 2-2h6 M372 164h6q2 0 2 2v6 M380 328v6q0 2-2 2h-6 M128 336h-6q-2 0-2-2v-6" />
-      {guide && <Guide path={guide} turning={movement?.kind === "turn"} />}
+      {demonstration && <g color="#6fe7dc"><Guide path={demonstration} turning={movement?.kind === "turn"} /></g>}
+      {rovers.map(r => r.motion && <g key={r.id} className={`rover-${r.id}`}>
+        <Guide path={r.motion.path} turning={false} />
+      </g>)}
       {rovers.map(r => ((!teaching && r.id === selected.id) || r.status === "Moving") &&
         <Destination key={r.id} rover={r} />)}
       {displayed.map((r, i) => (
@@ -362,17 +371,17 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
           opacity={demonstration && r.id !== selected.id ? 0.3 : 1}
           transform={`translate(${r.x} ${r.y})`}>
           <circle r="17" fill="transparent" />
-          {r.id === selected.id && (
-            <circle r="16" stroke="currentColor" strokeWidth=".85" fill="currentColor" fillOpacity=".11" />
+          {(performers?.length ? performers.includes(r.id) : r.id === selected.id) && (
+            <circle r="16" stroke="currentColor" strokeWidth={performers?.length ? 1.5 : 0.85} fill="currentColor" fillOpacity=".11" />
           )}
           <g transform={`rotate(${r.heading + 90})`}>
             <path d="M0 -21.5L3.3 -17.7H-3.3Z" fill="currentColor" />
             <g className="shell"><RoverBody /></g>
           </g>
-          <text className="rover-label" y={r.y + labelGap > (occupied[i] === undefined ? 350 : 341) ? -labelGap : labelGap}>
-            Rover {r.id}{teaching?.isFarm && ` · ${farmAnimals[r.id - 1].name}`}
+          <text className="rover-label" y={above[i] ? -labelGap : labelGap}>
+            {teaching?.roleFor(r.id) ?? `Rover ${r.id}`}
             {occupied[i] !== undefined && (
-              <tspan x="0" dy={r.y + labelGap > 341 ? -8 : 8} fill={placeColors[occupied[i]]}>
+              <tspan x="0" dy={above[i] ? -8 : 8} fill={placeColors[occupied[i]]}>
                 {teaching?.landmarks[occupied[i]]}
               </tspan>
             )}
@@ -390,12 +399,13 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
       {placeIds.map(id => {
         const zone = zones.find(z => z.id === id)
         const name = landmarks[id]
+        const purpose = teaching.purposes?.[id]
         const active = placement?.id === id
         const action = `${zone ? "Reposition" : "Place"} ${name}`
         return (
           <div className="landmark-tool" key={id}>
-            <button className="place" disabled={disabled} aria-label={action} aria-pressed={active}
-              title={`${action} · Drag onto the mat or select and tap. Arrow keys to position, Enter to place.`}
+            <button className="place" disabled={disabled} aria-label={action} aria-description={purpose} aria-pressed={active}
+              title={`${action}${purpose ? ` · ${purpose}` : ""} · Drag onto the mat or select and tap. Arrow keys to position, Enter to place.`}
               onPointerDown={event => beginPlace(event, id, "tray")}
               onPointerMove={event => movePlace(event)} onPointerUp={event => movePlace(event, true)}
               onLostPointerCapture={endPlacementDrag}
@@ -418,7 +428,7 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
               <svg viewBox="-20 -20 40 40" aria-hidden="true" color={placeColors[id]}>
                 <LandmarkIcon index={teaching.isFarm ? id : undefined} />
               </svg>
-              <span>{name}</span>
+              <span>{name}{purpose && <small>{purpose}</small>}</span>
             </button>
             {zone && <button className="unplace" aria-label={`Remove ${name} from mat`} title="Remove from mat"
               disabled={disabled} onClick={() => updateZone(id)}><X /></button>}

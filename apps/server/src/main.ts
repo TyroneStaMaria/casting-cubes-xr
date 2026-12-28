@@ -1,10 +1,11 @@
+import { mkdir, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { Api, type SimulatorState } from "@casting-cubes/contracts"
 import { NodeHttpServer, NodeRuntime } from "@effect/platform-node"
 import { Config, Effect, Layer, Ref } from "effect"
 import { HttpRouter } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
-import { nextBeat } from "./story.ts"
+import { nextBeat, suggestNames } from "./story.ts"
 
 const system = HttpApiBuilder.group(Api, "system", (handlers) =>
   handlers.handle("health", () => Effect.succeed({ status: "ok" as const })),
@@ -19,8 +20,18 @@ const simulator = HttpApiBuilder.group(Api, "simulator", (handlers) =>
   }),
 )
 
+const logs = new URL("../../../logs/stories/", import.meta.url)
 const story = HttpApiBuilder.group(Api, "story", (handlers) =>
-  handlers.handle("next", ({ payload }) => nextBeat(payload)),
+  handlers
+    .handle("next", ({ payload }) => nextBeat(payload))
+    .handle("saveLog", ({ payload }) => Effect.tryPromise({
+      try: async () => {
+        await mkdir(logs, { recursive: true })
+        await writeFile(new URL(payload.filename, logs), payload.markdown, "utf8")
+      },
+      catch: () => ({ _tag: "StoryError" as const, message: "Couldn’t save the story log. Download a copy instead." }),
+    }))
+    .handle("names", ({ payload }) => suggestNames(payload)),
 )
 
 const httpServer = NodeHttpServer.layerConfig(createServer, {

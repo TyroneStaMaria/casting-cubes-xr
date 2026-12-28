@@ -1,7 +1,7 @@
-import { farmAnimals, maxRobots, maxSteps, minRobots, type Primitive, type SimulatorState, type StoryBeat, type StoryRequest, type Visit } from "@casting-cubes/contracts"
+import { farmAnimals, maxRobots, maxSteps, minRobots, storyTurns, type Primitive, type Proximity, type SimulatorState, type StoryBeat, type StoryChange, type StoryRequest, type Visit } from "@casting-cubes/contracts"
 import { crossedZones, distanceToPlace, facesPlace, placeAt, visitFor, zoneSize, type Zone } from "./landmarks"
-import { poseAt, trace, type Pose } from "./motion"
-import { clearance, routeAround } from "./routing"
+import { poseAt, signedTurn, trace, type Pose } from "./motion"
+import { clearance, closestPass, passing, routeAround } from "./routing"
 
 // Simple Position ID mat, in the same dots as the Unity Playground scene.
 export const mat = { x: 98, y: 142, width: 304, height: 216, margin: 22 }
@@ -103,14 +103,105 @@ export function sameSequence(a: readonly string[], b: readonly string[]) {
   return a.length === b.length && a.every((name, i) => name === b[i])
 }
 
-type Choice = StoryRequest["choices"][number]
+type Choice = StoryRequest["choices"][number][number]
+type Candidate = Choice & { segments: Pose[][] }
+type Plan = { action: Choice; motion: NonNullable<Rover["motion"]> }
+
+// Only join the routed segments for candidates we actually consider playing.
+function plan({ segments, ...action }: Candidate): Plan {
+  const path = [...segments[0]]
+  const ends = [path.length - 1]
+  for (const segment of segments.slice(1)) {
+    for (let i = 1; i < segment.length; i++) path.push(segment[i])
+    ends.push(path.length - 1)
+  }
+  return { action, motion: { path, ends, progress: 0 } }
+}
+
+function sample<T>(items: T[], limit: number) {
+  return items.length <= limit ? items
+    : Array.from({ length: limit }, (_, i) => items[Math.floor(i * items.length / limit)])
+}
+
+// Try matching steps and independent replies. Keep a tighter safe fit only if
+// there's no way for this performer to join with the usual passing margin.
+function join(group: Plan[], options: Candidate[], offset: number) {
+  const match = options.find(c => sameSequence(c.primitives, group[0].action.primitives))
+  const start = offset % options.length
+  const ordered = [...options.slice(start), ...options.slice(0, start)]
+  if (match && offset % 2 === 0) ordered.unshift(match)
+  let best: Plan | undefined
+  let gap = clearance
+  for (const candidate of ordered) {
+    const partner = plan(candidate)
+    const distance = Math.min(...group.map(p => closestPass(p.motion.path, partner.motion.path)))
+    if (distance >= passing) return partner
+    if (distance >= gap) {
+      best = partner
+      gap = distance
+    }
+  }
+  return best
+}
+
+// Give the narrator one salient encounter, including a stationary listener.
+// Measure the synchronized routes so a pass isn't mistaken for a reunion.
+function encounter(group: Plan[], rovers: Rover[], zones: readonly Zone[], focus?: StoryChange, recent?: StoryChange) {
+  const near = 65
+  const priority = { meet: 6, part: 6, pass: 5, near: 4, closer: 3, farther: 2, apart: 1 }
+  let best: { plan: Plan; proximity: Proximity; score: number } | undefined
+  const seen = new Set<number>()
+  for (const plan of group) {
+    seen.add(plan.action.rover)
+    const a = plan.motion.path
+    const place = placeAt(a.at(-1)!, zones)
+    for (const other of rovers) {
+      if (seen.has(other.id)) continue
+      const b = group.find(p => p.action.rover === other.id)?.motion.path ?? [other]
+      const before = distance(a[0], b[0])
+      const after = distance(a.at(-1)!, b.at(-1)!)
+      const closest = closestPass(a, b)
+      const sharedPlace = place !== undefined && placeAt(b.at(-1)!, zones) === place ? place : undefined
+      const relation = before > near && after <= near ? "meet"
+        : before <= near && after > near ? "part"
+        : before > near && after > near && closest <= near ? "pass"
+        : after <= near ? "near"
+        : before - after >= 15 ? "closer"
+        : after - before >= 15 ? "farther"
+        : sharedPlace !== undefined ? "near"
+        : after >= 130 ? "apart" : undefined
+      if (!relation) continue
+      const involves = (change?: StoryChange) => change &&
+        ((change.actor === plan.action.rover && change.other === other.id) ||
+         (change.actor === other.id && change.other === plan.action.rover))
+      const relevance = relation === "apart" ? 0 : involves(focus) ? 5 : involves(recent) ? 3 : 0
+      const score = priority[relation] + relevance + (sharedPlace !== undefined ? 3 : 0)
+      if (best && best.score >= score) continue
+      best = { plan, score, proximity: {
+        other: other.id, relation, sharedPlace,
+        before: Math.round(before), closest: Math.round(closest), after: Math.round(after),
+      } }
+    }
+  }
+  return best
+}
 
 export function choicesFor(rovers: Rover[], library: Primitive[], history: StoryBeat[], farm = false,
-  zones: readonly Zone[] = [], goal?: Visit["zone"]) {
-  let choices: Choice[] = []
+  zones: readonly Zone[] = [], goal?: Visit["zone"], performers: number[] = []) {
+  const actors = performers.length ? rovers.filter(r => performers.includes(r.id)) : rovers
+  const all: Candidate[] = []
+  const towardGoal: Candidate[] = []
   const destinations = goal === undefined ? zones : zones.filter(z => z.id === goal)
-  const latest = new Map(history.map(beat => [beat.rover, beat.visit]))
+  const past = history.flatMap(beat => beat.actions)
+  const focus = history[0]?.change
+  const current = history.at(-1)?.change
+  const openingAction = history[0]?.actions.find(a => a.rover === focus?.actor)
+  const setting = openingAction?.departure ?? openingAction?.visit?.zone
+  const central = (id: number) => focus?.actor === id || focus?.other === id
+  const latest = new Map(past.map(action => [action.rover, action.visit]))
+  const appearances = (id: number) => past.filter(action => action.rover === id).length
   function destination(id: number) {
+    if (central(id) && current?.open && setting !== undefined && zones.some(z => z.id === setting)) return setting
     const visit = latest.get(id)
     if (visit?.relation === "approach" || visit?.relation === "face") return visit.zone
     if (farm && !visit) return farmAnimals[id - 1].home
@@ -118,25 +209,53 @@ export function choicesFor(rovers: Rover[], library: Primitive[], history: Story
   // Two names can teach the same motion. Keep both meanings for the AI, but count them once for variety.
   const shapes = new Map(library.map(({ name, ...motion }) => [name, JSON.stringify(motion)]))
   const shape = (name: string) => shapes.get(name) ?? name
+  const turns = new Map(library.filter(m => m.kind === "turn").map(m => [m.name, m.degrees]))
+  const singleTurns = new Set([0, ...Array.from(turns.values(), signedTurn)])
 
   // Each safe prefix is a possible action and the starting pose for the next step.
-  function extend(rover: Rover, start: Pose, prefix: string[], crossed: readonly number[]) {
+  function extend(rover: Rover, start: Pose, prefix: string[], crossed: readonly number[], segments: Pose[][]) {
     const previous = prefix.at(-1)
+    const precedingTurn = previous && turns.get(previous)
     for (const movement of library) {
       if (previous && shape(movement.name) === shape(previous)) continue
+      // A taught spin is intentional. Skip stacked turns that cancel or have a direct equivalent.
+      if (precedingTurn && movement.kind === "turn" && singleTurns.has(signedTurn(precedingTurn + movement.degrees))) continue
       const path = planMovement(rovers, rover.id, start, movement)
       if (!path) continue
       const primitives = [...prefix, movement.name]
-      const reached = crossedZones(crossed, path, destinations)
+      const reached = crossedZones(crossed, path, zones)
       const finish = path[path.length - 1]
-      const visit = visitFor(rover, finish, reached, destinations, destination(rover.id))
+      const visit = visitFor(rover, finish, reached, zones, destination(rover.id))
       const { x, y, heading } = poseAt(path, path.length - 1)
       const end = { x: Math.round(x), y: Math.round(y), heading: Math.round(heading) % 360 }
-      choices.push({ rover: rover.id, primitives, end, visit, origin: placeAt(rover, zones) })
-      if (primitives.length < maxSteps) extend(rover, finish, primitives, reached)
+      const route = [...segments, path]
+      const origin = placeAt(rover, zones)
+      const departure = origin !== undefined && placeAt(finish, zones) !== origin ? origin : undefined
+      const candidate = { rover: rover.id, primitives, end, visit, origin, departure, segments: route }
+      all.push(candidate)
+      if (goal !== undefined) {
+        const target = visitFor(rover, finish, reached, destinations)
+        if (target && target.relation !== "leave") towardGoal.push({ ...candidate, visit: target })
+      }
+      if (primitives.length < maxSteps) extend(rover, finish, primitives, reached, route)
     }
   }
-  for (const rover of rovers) extend(rover, rover, [], [])
+  for (const rover of actors) extend(rover, rover, [], [], [])
+  // Prefer a real change of position over a sequence that undoes its own travel.
+  // Keep individual gestures, loops, purposeful visits and the only safe route.
+  function worthwhile(c: Candidate) {
+    if (c.segments.length === 1 || c.departure !== undefined ||
+        c.visit?.relation === "arrive" || c.visit?.relation === "pass") return true
+    const net = distance(c.segments[0][0], c.segments.at(-1)!.at(-1)!)
+    if (net >= 12) return true
+    const travel = c.segments.reduce((sum, path) => sum + distance(path[0], path.at(-1)!), 0)
+    return travel <= 2 * net
+  }
+  function preferProgress(options: Candidate[]) {
+    const preferred = options.filter(worthwhile)
+    return preferred.length ? preferred : options
+  }
+  let choices = goal === undefined ? all : towardGoal
 
   function preferChoice(test: (choice: Choice) => boolean) {
     const preferred = choices.filter(test)
@@ -146,10 +265,8 @@ export function choicesFor(rovers: Rover[], library: Primitive[], history: Story
   const arrives = (c: Choice) => c.visit?.relation === "arrive" || c.visit?.relation === "stay"
   const travels = (c: Choice) => arrives(c) || c.visit?.relation === "pass" || c.visit?.relation === "approach"
 
-  // A human-selected place takes priority for the next action. A longer
-  // sequence can still get there even when its first step leads away.
+  // The lead follows the human-selected place. Partners keep their own visits.
   if (goal !== undefined) {
-    choices = choices.filter(c => c.visit && c.visit.relation !== "leave")
     if (!preferChoice(arrives) && !preferChoice(c => c.visit?.relation === "pass") &&
         preferChoice(c => c.visit?.relation === "approach")) {
       const nearest = Math.min(...choices.map(c => distanceToPlace(c.end, destinations[0])))
@@ -157,10 +274,14 @@ export function choicesFor(rovers: Rover[], library: Primitive[], history: Story
     }
   }
 
-  // In the singalong, give each available rover a verse before bringing a dancer back.
+  const leads = preferProgress(choices)
+  choices = leads
+  // Count partners too, so alternating solos and groups doesn't leave the
+  // same animal taking every solo.
   if (farm) {
-    const danced = history.slice(1 - rovers.length).map(beat => beat.rover)
-    preferChoice(c => !danced.includes(c.rover))
+    const available = new Set(choices.map(c => c.rover))
+    const fewest = Math.min(...Array.from(available, appearances))
+    preferChoice(c => appearances(c.rover) === fewest)
   }
 
   // Apply each preference only if it leaves a safe option across the cast.
@@ -168,22 +289,35 @@ export function choicesFor(rovers: Rover[], library: Primitive[], history: Story
     return preferChoice(c => test(c.primitives.map(shape)))
   }
   const kinds = new Map(library.map(m => [shape(m.name), m.kind]))
-  const recent = history.slice(-3).map(beat => beat.primitives.map(shape))
-  const last = recent.at(-1) ?? []
-  const hasNewAction = prefer(steps => !sameSequence(steps, last))
+  const recent = history.slice(-3).flatMap(beat => beat.actions.map(action => action.primitives.map(shape)))
+  const lastAction = history.at(-1)?.actions[0]
+  const last = lastAction?.primitives.map(shape) ?? []
+  prefer(steps => !sameSequence(steps, last))
+  // Keep short changes of place and spacing available even when the usual
+  // preferences would force another long combination or a redundant spin.
+  const alternatives = choices.filter(c => c.primitives.length <= 2 &&
+    (distance(rovers.find(r => r.id === c.rover)!, c.end) >= 12 || c.visit?.relation === "face"))
+  const arrivals = new Map<Visit["zone"], Candidate>()
+  for (const choice of choices) {
+    if (choice.visit?.relation !== "arrive") continue
+    const previous = arrivals.get(choice.visit.zone)
+    if (!previous || choice.primitives.length < previous.primitives.length) arrivals.set(choice.visit.zone, choice)
+  }
   // Give a fresh drawing a turn even when it only fits as a solo movement.
   const used = recent.flat()
   const preferDrawing = (except: string[]) =>
     prefer(steps => steps.some(step => kinds.get(step) === "path" && !except.includes(step)))
   if (!preferDrawing(used)) preferDrawing(last)
-  if (!preferChoice(travels)) preferChoice(c => !!c.visit)
+  if (!preferChoice(travels)) preferChoice(c => !!c.visit || c.departure !== undefined)
   if (goal === undefined) {
     preferChoice(c => !!c.visit && c.visit.zone === destination(c.rover))
-    preferChoice(c => !!c.visit && c.visit.zone !== history.at(-1)?.visit?.zone)
+    preferChoice(c => !!c.visit && c.visit.zone !== lastAction?.visit?.zone)
   }
   // Don't tack on a turn away from a place we're still approaching.
   preferChoice(c => c.visit?.relation !== "approach" || kinds.get(shape(c.primitives.at(-1)!)) !== "turn"
     || destinations.some(z => z.id === c.visit?.zone && facesPlace(c.end, z)))
+  const lastSteps = new Set(history.at(-1)?.actions.flatMap(a => a.primitives.map(shape)))
+  prefer(steps => steps.every(step => !lastSteps.has(step)))
   prefer(steps => steps.length > 1)
   prefer(steps => steps.every((step, i) => kinds.get(step) !== "path" || steps.indexOf(step) === i))
   // Avoid stacking turns or straight runs when we can interleave different gestures.
@@ -199,27 +333,64 @@ export function choicesFor(rovers: Rover[], library: Primitive[], history: Story
   prefer(steps => steps.some(step => !used.includes(step)))
   if (recent.at(-2)?.length === last.length) prefer(steps => steps.length !== last.length)
 
-  // Keep the model's menu short while sampling across actors and starting moves.
-  const limit = 24
-  const menu = choices.length <= limit ? choices
-    : Array.from({ length: limit }, (_, i) => choices[Math.floor(i * choices.length / limit)])
-  return { choices: menu, repeatsLast: !hasNewAction }
+  // Aim for half shared turns, catching up after a solo-only route or a
+  // manual selection. The finale still invites the whole cast.
+  const finale = history.length === storyTurns - 1
+  const shared = history.filter(beat => beat.actions.length > 1).length
+  const together = shared * 2 < history.length
+  const count = performers.length || (finale ? actors.length : together ? Math.min(2 + shared % 2, actors.length) : 1)
+  const partners = count === 1 ? [] : actors.map(({ id }) => {
+    const options = preferProgress(all.filter(c => c.rover === id))
+    return { id, options: [...options.filter(c => c.primitives.length === 1), ...sample(options.filter(c => c.primitives.length > 1), 16)] }
+  }).sort((a, b) => appearances(a.id) - appearances(b.id))
+  function assemble(lead: Candidate, index: number) {
+    const group = [plan(lead)]
+    for (const { id, options } of partners) {
+      if (group.length === count) break
+      if (id === lead.rover || !options.length) continue
+      const partner = join(group, options, index + group.length - 1)
+      if (partner) group.push(partner)
+    }
+    return group
+  }
+  const menu = new Set([...sample(choices, 12), ...arrivals.values(), ...sample(alternatives, 12)])
+  let groups = Array.from(menu, assemble)
+  if (count > 1 && !groups.some(group => group.length === count)) {
+    groups.push(...sample(leads, 24).map(assemble))
+  }
+  const size = performers.length || Math.max(1, ...groups.map(group => group.length))
+  groups = groups.filter(group => group.length === size)
+  for (const group of groups) {
+    const event = encounter(group, rovers, zones, focus, current)
+    if (event) event.plan.action = { ...event.plan.action, proximity: event.proximity }
+  }
+  // Keep different social outcomes and destinations on the short menu.
+  const distinct = new Map<string, Plan[]>()
+  for (const group of groups) {
+    const { rover, departure, visit } = group[0].action
+    const actor = group.find(p => p.action.proximity)?.action
+    const contact = actor?.proximity
+    const key = [rover, departure, visit?.zone, visit?.relation, actor?.rover, contact?.other, contact?.relation, contact?.sharedPlace].join("/")
+    if (!distinct.has(key)) distinct.set(key, group)
+  }
+  const limit = Math.max(4, Math.floor(12 / size))
+  const options = sample([...distinct.values()], limit)
+  // Different gestures can express different intentions at the same place.
+  if (options.length < limit) options.push(...sample(groups.filter(g => !options.includes(g)), limit - options.length))
+  groups = options
+  const previous = history.at(-1)?.actions
+  const repeatsLast = previous?.length === size && groups.every(group => group.every(({ action }) =>
+    previous.some(p => p.rover === action.rover && sameSequence(p.primitives.map(shape), action.primitives.map(shape)))))
+  return { groups, repeatsLast }
 }
 
-export function perform(rovers: Rover[], id: number, movements: Primitive[]): Rover[] {
+export function perform(rovers: Rover[], group: Plan[]): Rover[] {
   if (rovers.some(r => r.status === "Moving")) return rovers
   return rovers.map(rover => {
-    if (rover.id !== id) return rover
-    let path: Pose[] = [rover]
-    const ends: number[] = []
-    for (const movement of movements) {
-      const segment = planMovement(rovers, id, path[path.length - 1], movement)
-      if (!segment) return { ...rover, status: "Blocked" }
-      path = path.concat(segment.slice(1))
-      ends.push(path.length - 1)
-    }
-    const end = path[path.length - 1]
-    return { ...rover, target: bounded(end.x, end.y), status: "Moving", motion: { path, progress: 0, ends } }
+    const motion = group.find(p => p.action.rover === rover.id)?.motion
+    if (!motion) return rover
+    const end = motion.path.at(-1)!
+    return { ...rover, target: bounded(end.x, end.y), status: "Moving", motion }
   })
 }
 
@@ -245,12 +416,15 @@ function step(rover: Rover, dots: number): Rover {
 
 export function advance(rovers: Rover[], seconds: number, speed: number) {
   const next = [...rovers]
+  const together = rovers.filter(r => r.motion).length > 1
   // Advance every actor at most one dot at a time, even on a slow frame.
   for (let budget = speed * seconds; budget > 0; budget -= 1) {
+    // Compare simultaneous performers at the same instant, including early arrivals.
+    const frame = together ? next.map(r => r.motion ? step(r, Math.min(1, budget)) : r) : undefined
     for (const [index, rover] of next.entries()) {
       if (rover.status !== "Moving") continue
-      const moved = step(rover, Math.min(1, budget))
-      if (!inside(moved) || occupied(next, rover.id, moved)) {
+      const moved = frame?.[index] ?? step(rover, Math.min(1, budget))
+      if (!inside(moved) || occupied(frame ?? next, rover.id, moved)) {
         next[index] = finish(rover, "Blocked")
         if (rover.motion) return stopAll(next)
       } else next[index] = moved

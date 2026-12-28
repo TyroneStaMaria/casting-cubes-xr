@@ -1,10 +1,11 @@
 import { Fragment, useEffect, useRef, useState } from "react"
 import {
-  ArrowUp, BookOpen, Feather, Library, LoaderCircle, MapPin, Music2, Pencil, Play, Plus,
-  RotateCw, Route, Sparkles, Square, Trash2, X,
+  ArrowUp, BookOpen, Download, Feather, Library, LoaderCircle, MapPin, Pencil, Play, Plus, Wheat,
+  RotateCcw, RotateCw, Route, Sparkles, Square, Trash2, Users, X,
 } from "lucide-react"
-import type { Primitive, StoryBeat } from "@casting-cubes/contracts"
-import { beatsPerPlay, blankMovement, describe, farmRhyme, type useStory } from "./useStory"
+import { storyTurns, type Primitive, type StoryBeat } from "@casting-cubes/contracts"
+import { movementNames } from "./movementNames"
+import { beatsPerPlay, blankMovement, describe, farmFable, type useStory } from "./useStory"
 
 type Story = ReturnType<typeof useStory>
 
@@ -14,21 +15,12 @@ const types = [
   { kind: "path", title: "Draw", icon: Route },
 ] as const
 
-function defaultName(movement: Primitive, library: Primitive[]) {
-  const base = movement.kind === "path" ? "Path" : movement.kind === "turn"
-    ? movement.degrees < 0 ? "Turn left" : "Turn right"
-    : movement.dots < 0 ? "Backward" : "Forward"
-  let name = base
-  for (let i = 2; library.some(m => m.name.toLowerCase() === name.toLowerCase()); i++) name = `${base} ${i}`
-  return name
-}
-
 function MovementEditor({ story }: { story: Story }) {
   const { draft, busy, recording, library } = story
-  const { original, movement } = draft!
+  const { original, movement, ideas } = draft!
   const shown = recording ?? movement
-  const suggested = defaultName(movement, library)
-  const name = movement.name.trim() || suggested
+  const { defaultName, suggestions } = movementNames(movement, library, original, ideas)
+  const name = movement.name.trim() || defaultName
   const turning = shown.kind === "turn"
   const amount = turning ? shown.degrees : shown.kind === "move" ? shown.dots : 0
   const max = turning ? 360 : 150
@@ -79,11 +71,25 @@ function MovementEditor({ story }: { story: Story }) {
             <p>{turning ? "Drag the ring on the mat or set an angle to turn in place." : "Drag the rover along its heading or set the distance above."}</p>
           </div>
         )}
-        <label className="name">Movement name
-          <input type="text" maxLength={40} value={movement.name} disabled={busy} placeholder={suggested}
-            onChange={e => story.changeDraft({ original, movement: { ...movement, name: e.target.value } })} />
-        </label>
-        <p>A name like “Sneak” or “Look around” tells the AI when to use it.</p>
+        <div className="name">
+          <div className="row-heading">
+            <label htmlFor="movement-name">Movement name</label>
+            <button type="button" className={story.naming ? "tool thinking" : "tool"}
+              disabled={busy || !valid || story.naming} onClick={() => story.suggestNames(defaultName, suggestions)}>
+              {story.naming ? <><LoaderCircle />Thinking…</> : <><Sparkles />{ideas ? "More AI ideas" : "Suggest with AI"}</>}
+            </button>
+          </div>
+          <input id="movement-name" type="text" maxLength={40} value={movement.name} disabled={busy}
+            placeholder={defaultName ?? "Name this path"} onChange={e => story.rename(e.target.value)} />
+          {suggestions.length > 0 && <div className="name-ideas" role="group" aria-label="Suggested movement names" aria-live="polite">
+            {suggestions.map(idea => (
+              <button key={idea} type="button" disabled={busy} aria-pressed={movement.name === idea}
+                onClick={() => story.rename(idea)}>{idea}</button>
+            ))}
+          </div>}
+          <p>{suggestions.length ? "Pick a suggestion or type your own to guide the story."
+            : "Draw a path to get name suggestions."}</p>
+        </div>
       </div>
       <div className="performance">
         {story.error && <p className="story-error" role="alert">{story.error}</p>}
@@ -102,7 +108,7 @@ function LibraryList({ story }: { story: Story }) {
   if (!story.library.length) return (
     <div className="empty-library">
       <strong>Teach your first movement</strong>
-      <p>Choose a movement or draw a path on the mat.</p>
+      <p>Choose a movement below or add six editable presets to start playing.</p>
       <div className="types">
         {types.map(({ kind, title, icon: Icon }) => (
           <button key={kind} disabled={story.busy} onClick={() => story.changeDraft({ movement: blankMovement(kind) })}>
@@ -134,24 +140,39 @@ function LibraryList({ story }: { story: Story }) {
 }
 
 const visitLabels = { arrive: "To", approach: "Toward", pass: "Past", stay: "At", leave: "From", face: "Facing" }
+const proximityLabels = {
+  meet: "Met", part: "Parted from", pass: "Passed by", near: "Near",
+  closer: "Closer to", farther: "Farther from", apart: "Far from",
+}
 
-export function ActionLabel({ beat, step, landmarks }: { beat: StoryBeat; step?: number; landmarks?: readonly string[] }) {
-  return (
-    <strong className={`actor rover-${beat.rover}`}>
-      Rover {beat.rover} · {beat.primitives.map((name, i) => (
-        <Fragment key={i}>
-          {i > 0 && " → "}<span aria-current={i === step ? "step" : undefined}>{name}</span>
-        </Fragment>
-      ))}
-      {beat.visit && landmarks && <small className="visit"><MapPin />
-        {visitLabels[beat.visit.relation]} {landmarks[beat.visit.zone]}
-      </small>}
-    </strong>
-  )
+export function ActionLabel({ beat, story }: { beat: StoryBeat; story: Story }) {
+  return <div className="actors">
+    {beat.actions.map(({ rover, primitives, departure, visit, proximity }) => {
+      const step = beat === story.run?.beat ? story.stepFor(rover) : undefined
+      const role = story.roleFor(rover)
+      return (
+        <strong key={rover} className={`actor rover-${rover}`}>
+          Rover {rover}{role && ` · ${role}`} · {primitives.map((name, i) => (
+            <Fragment key={i}>
+              {i > 0 && " → "}<span aria-current={i === step ? "step" : undefined}>{name}</span>
+            </Fragment>
+          ))}
+          {(departure !== undefined || visit) && <small className="visit"><MapPin />
+            {departure !== undefined && `From ${story.landmarks[departure]}`}
+            {departure !== undefined && visit && " · "}
+            {visit && `${visitLabels[visit.relation]} ${story.landmarks[visit.zone]}`}
+          </small>}
+          {proximity && <small className="visit"><Users />
+            {proximityLabels[proximity.relation]} {story.roleFor(proximity.other) ?? `Rover ${proximity.other}`}
+          </small>}
+        </strong>
+      )
+    })}
+  </div>
 }
 
 function StoryLog({ story }: { story: Story }) {
-  const { history, step, landmarks } = story
+  const { history } = story
   const current = story.run?.beat
   const list = useRef<HTMLOListElement>(null)
   useEffect(() => {
@@ -163,7 +184,8 @@ function StoryLog({ story }: { story: Story }) {
     <ol className="log scroll" ref={list} aria-label="Story so far">
       {beats.map((beat, i) => (
         <li key={i} aria-current={beat === current ? "step" : undefined}>
-          <ActionLabel beat={beat} step={beat === current ? step : undefined} landmarks={landmarks} />
+          <small className="turn-number">Turn {i + 1}{i + 1 === storyTurns && story.finished && " · The end"}</small>
+          <ActionLabel beat={beat} story={story} />
           <p>{beat.narration}</p>
         </li>
       ))}
@@ -171,8 +193,30 @@ function StoryLog({ story }: { story: Story }) {
   )
 }
 
-export function StoryPanel({ story, stop }: { story: Story; stop: () => void }) {
-  const { library, history, run, busy, error } = story
+function PerformerPicker({ story }: { story: Story }) {
+  const { performers, rovers, busy } = story
+  function choose(ids: number[]) {
+    story.setPerformers(ids)
+    story.clearError()
+  }
+  return (
+    <div className="performers" role="group" aria-label="Rovers for the next turn">
+      <button disabled={busy} aria-pressed={!performers.length} onClick={() => choose([])}>Auto</button>
+      {rovers.map(({ id }) => {
+        const active = performers.includes(id)
+        const role = story.roleFor(id)
+        const label = `Rover ${id}${role ? ` · ${role}` : ""}`
+        return <button key={id} className={`rover-${id}`} disabled={busy} aria-pressed={active}
+          aria-label={label} title={label} onClick={() => choose(active ? performers.filter(n => n !== id) : [...performers, id])}>
+          {id}{role && rovers.length <= 3 && <span>{role}</span>}
+        </button>
+      })}
+    </div>
+  )
+}
+
+export function StoryPanel({ story, stop, reset }: { story: Story; stop: () => void; reset: () => void }) {
+  const { library, history, log, run, busy, error, finished } = story
   const [showLog, setShowLog] = useState(false)
   const reading = !!run || (showLog && history.length > 0)
 
@@ -182,39 +226,52 @@ export function StoryPanel({ story, stop }: { story: Story; stop: () => void }) 
     <div className="panel story">
       <div className="script">
         <div className="row-heading">
-          <h3>{story.isFarm ? <Music2 /> : <Feather />}
+          <h3>{story.isFarm ? <Wheat /> : <Feather />}
             <label htmlFor="story">{story.isFarm ? "Old MacDonald’s farm" : "Story opening"}</label>
           </h3>
-          {!story.isFarm && <button className="tool" disabled={busy} onClick={() => story.edit(farmRhyme)}>
-            <Music2 />Farm rhyme
+          {!story.isFarm && <button className="tool" disabled={busy} onClick={() => story.edit(farmFable)}>
+            <Wheat />Farm fable
           </button>}
         </div>
         <textarea id="story" maxLength={1500} value={story.text} readOnly={busy}
-          onChange={e => story.edit(e.target.value)} placeholder="Write your own opening or use the farm rhyme…" />
+          onChange={e => story.edit(e.target.value)} placeholder="Write your own opening or use the farm fable…" />
       </div>
       <div className="collection">
         <div className="row-heading">
           {reading ? <h3><BookOpen />Story so far</h3> : <h3><Library />Movements <span>{library.length}</span></h3>}
           {reading ? <button className="tool" disabled={!!run} onClick={() => setShowLog(false)}>Movements</button>
-            : !!library.length && <button className="tool" disabled={busy}
+            : <div className="library-tools">
+              {!!story.availablePresets.length && <button className="tool" disabled={busy} onClick={story.addPresets}
+                title={story.availablePresets.map(m => m.name).join(", ")}>Add presets</button>}
+              {!!library.length && <button className="tool" disabled={busy}
                 onClick={() => story.changeDraft({ movement: blankMovement("move") })}><Plus />Teach</button>}
+            </div>}
         </div>
         {reading ? <StoryLog story={story} /> : <LibraryList story={story} />}
+        {reading && !run && log.file && (
+          <div className="row-heading">
+            <p role="status" title={`logs/stories/${log.file.filename}`}
+              className={log.status === "failed" ? "story-error" : undefined}>
+              {log.status === "saved" ? "Saved in logs/stories" : log.status === "failed" ? "Autosave failed" : "Saving log…"}
+            </p>
+            <button className="tool" onClick={log.download}><Download />Download log</button>
+          </div>
+        )}
         {!reading && !!history.length && <button className="tool" onClick={() => setShowLog(true)}><BookOpen />Story so far</button>}
       </div>
       <div className="performance">
         <div role="status">
           {run ? <p className="thinking">{!run.beat && <LoaderCircle />}
-            {run.beat ? "Playing" : "Choosing"} {story.isFarm ? "verse" : "action"} {run.number} of {beatsPerPlay}
-            {run.beat && story.step !== undefined && ` · Step ${story.step + 1} of ${run.beat.primitives.length}`}</p>
+            {run.beat ? "Playing" : "Choosing"} turn {history.length + 1} of {storyTurns}
+            {run.beat && run.beat.actions.length > 1 && ` · ${run.beat.actions.length} rovers`}</p>
             : error ? <p className="story-error">{error}</p>
-            : library.length === 1 ? <p>{history.length
-                ? "Teach another movement for variety, or continue with this one."
-                : "Teach a second movement so the AI can combine them."}</p>
-            : story.isFarm ? <p>Each animal takes a turn dancing with your moves. Sing along with E-I-E-I-O!</p>
-            : <p>The AI combines your movements to perform up to {beatsPerPlay} story actions.</p>}
+            : finished ? <p className="ending"><strong>The end</strong> · {storyTurns} of {storyTurns} turns complete</p>
+            : !library.length ? <p>Tell a story in {storyTurns} turns, up to {beatsPerPlay} per Play.</p>
+            : <p>Turn {history.length + 1} of {storyTurns} · Pick who moves together.</p>}
         </div>
+        {!run && !finished && !!library.length && <PerformerPicker story={story} />}
         {run ? <button className="move cancel" onClick={stop}><Square fill="currentColor" />Stop story</button>
+          : finished ? <button className="move" disabled={busy} onClick={reset}><RotateCcw />Start over</button>
           : <button className="move" disabled={!story.canPlay} onClick={() => { setShowLog(true); story.play() }}>
             <Sparkles />{history.length ? "Continue story" : "Play story"}
           </button>}

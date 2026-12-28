@@ -36,7 +36,8 @@ function relation(start: Pose, end: Pose, zone: Zone, crossed: readonly number[]
   const before = distanceToPlace(start, zone)
   const after = distanceToPlace(end, zone)
   if (after === 0) return before === 0 ? "stay" : "arrive"
-  if (before === 0) return "leave"
+  // Departures are measured separately, even when another place is reached.
+  if (before === 0) return
   if (crossed.includes(zone.id)) return "pass"
   // A sideways move that shaves a dot off the distance isn't an approach.
   const travel = Math.hypot(end.x - start.x, end.y - start.y)
