@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Networking;
-using static toio.Playground.PlaygroundPanel;
 
 namespace toio.Playground
 {
@@ -18,17 +17,20 @@ namespace toio.Playground
         readonly string service;
         readonly CubeGesture gesture;
         readonly StoryPlayback leg;
+        readonly List<string> passages = new();
         UnityWebRequest request;
         StoryDirection ready, last;
         StoryRover[] starts, arrival;
         Vector2 origin, target;
         Vector2? suggestion;
         string message;
-        int textPage;
+        int page;
+        bool reading;
 
         public bool Open { get; private set; }
         public bool Capturing => gesture.Active;
-        public CubeGesture Selection => ready != null && starts != null ? gesture : null;
+        // A reply can be ready in the background. Only a visible cue owns mat input.
+        public CubeGesture Selection => !reading && ready != null && starts != null ? gesture : null;
         public ToioActor Requested => Selection != null ? Performer : null;
         public Vector2? Destination => leg.Active ? target : null;
         int Number => (last?.number ?? 0) + 1;
@@ -52,6 +54,8 @@ namespace toio.Playground
         public void Enter(CubeGesture manual)
         {
             Open = true;
+            reading = last != null;
+            page = passages.Count - 1;
             rebuild();
         }
 
@@ -65,6 +69,12 @@ namespace toio.Playground
         // A user stop pauses the assignment. Retry takes fresh poses and requires
         // a new lasso, even if the cube coasted into the landmark while stopping.
         public void Stop(string reason)
+        {
+            reading = Finished;
+            Pause(reason);
+        }
+
+        void Pause(string reason)
         {
             request?.Abort();
             request?.Dispose();
@@ -81,7 +91,7 @@ namespace toio.Playground
         void Discard(string reason = null)
         {
             ready = null;
-            Stop(reason);
+            Pause(reason);
         }
 
         string CastProblem()
@@ -136,7 +146,7 @@ namespace toio.Playground
             }
             catch (Exception e) when (e is InvalidOperationException or ArgumentException or UriFormatException)
             {
-                Stop("Check the Story Server address and connection.");
+                Pause("Check the Story Server address and connection.");
             }
         }
 
@@ -167,14 +177,18 @@ namespace toio.Playground
                 string json = reply.downloadHandler.text;
                 if (reply.result != UnityWebRequest.Result.Success)
                 {
-                    Stop(JsonUtility.FromJson<StoryError>(json)?.message ?? "Check the story server and try again.");
+                    Pause(JsonUtility.FromJson<StoryError>(json)?.message ?? "Check the story server and try again.");
                     return;
                 }
                 var cue = JsonUtility.FromJson<StoryDirection>(json);
-                if (Valid(cue)) { ready = cue; Suggest(); }
-                else Stop("Invalid direction. Retry this turn.");
+                if (Valid(cue))
+                {
+                    ready = cue;
+                    if (!reading) Suggest();
+                }
+                else Pause("Invalid direction. Retry this turn.");
             }
-            catch (ArgumentException) { Stop("Could not read the story reply. Try again."); }
+            catch (ArgumentException) { Pause("Could not read the story reply. Try again."); }
         }
 
         void Suggest()
@@ -193,6 +207,7 @@ namespace toio.Playground
         {
             hit = default;
             if (Selection == null || leg.Active) return false;
+            bool selected = Selected;
             bool used = gesture.Point(setup, out hit);
             if (gesture.Selected.Count > 0 && !Selected)
             {
@@ -202,6 +217,11 @@ namespace toio.Playground
             if (gesture.Lasso.Count > 0)
                 gesture.Blocked = gesture.HasLoop() && Array.Exists(manager.actors,
                     actor => gesture.Inside(actor.MatPosition) != (actor == Performer));
+            if (selected != Selected)
+            {
+                if (Selected) notify(null);
+                rebuild();
+            }
             return used;
         }
 
@@ -211,7 +231,8 @@ namespace toio.Playground
             var actor = Performer;
             target = gesture.Selected[actor] + offset;
             origin = actor.MatPosition;
-            if (!leg.BeginDrag(gesture, out var error)) notify(error);
+            if (leg.BeginDrag(gesture, out var error)) notify(null);
+            else notify(error);
         }
 
         void Arrived()
@@ -229,14 +250,16 @@ namespace toio.Playground
             // Keep the measured cast separate from live poses on retries and detours.
             arrival = Snapshot();
             last = ready;
+            passages.Add(last.narration.Replace("” “", "”\n“"));
+            page = passages.Count - 1;
+            reading = true;
             Discard();
-            textPage = 0;
             if (!Finished) Prepare();
         }
 
         public void Tick()
         {
-            ink.CastMarkers(Selection == null ? 0 : ready.rover);
+            if (Selection != null) ink.CastMarker(ready.rover, !gesture.Dragging && !leg.Active && suggestion.HasValue);
             if (starts == null) return;
             if (CastProblem() is { } problem) Discard(problem);
             else if (leg.Active)
@@ -250,72 +273,116 @@ namespace toio.Playground
             rebuild();
         }
 
+        string Landmark => ready.landmarks[ready.goal];
+        string Role => ready.cast[ready.rover - 1];
+
+        public string CueTitle
+        {
+            get
+            {
+                if (Selection == null) return null;
+                if (leg.Active) return $"{Role} is moving";
+                if (gesture.Lasso.Count > 0 || !Selected) return $"Lasso #{ready.rover} {Role}";
+                if (gesture.Blocked) return "Route blocked";
+                if (gesture.Dragging && gesture.HasDrag)
+                    return ToioMRSetup.OnHeadset ? "Open your hand to move" : "Release to move";
+                return ToioMRSetup.OnHeadset ? $"Drag a fist toward {Landmark}" : $"Right-drag toward {Landmark}";
+            }
+        }
+
         public string Hint()
         {
-            if (Finished) return "The end. Restart to tell the story again.";
-            if (message != null) return ready != null ? "Retry keeps this direction. Lasso the cube again to continue."
-                : "Retry continues from the last completed turn.";
-            if (request != null) return "Preparing the next direction. Keep all four cubes on the mat.";
-            if (ready == null) return "Prepare a direction. The cubes wait for your drag.";
-            if (leg.Active) return "Moving to your target. Stop interrupts the move.";
+            if (Selection == null) return null;
+            if (leg.Active) return $"Keep the path to {Landmark} clear.";
             if (gesture.Lasso.Count > 0) return gesture.Blocked ? $"Include only cube #{ready.rover}."
                 : gesture.HasLoop() ? "Release to select." : $"Loop around cube #{ready.rover}.";
             if (gesture.Dragging)
             {
-                if (gesture.Blocked) return "Route blocked. Aim for a clear spot on the mat.";
+                if (gesture.Blocked) return "Aim for a clear spot. Releasing now cancels the move.";
                 if (!gesture.HasDrag) return "Drag a little farther to move.";
                 bool inside = ready.zones[ready.goal].Contains(gesture.Selected[Performer] + gesture.Route.Offset);
-                string place = inside ? $"Inside {ready.landmarks[ready.goal]}." : "Outside the landmark.";
-                if (gesture.Route.Offset != gesture.Offset) return place + " Target adjusted. Check the ring before releasing.";
-                return place + (ToioMRSetup.OnHeadset ? " Open your hand to move." : " Release to move.");
+                string place = inside ? $"Inside {Landmark}." : $"Outside {Landmark}.";
+                return gesture.Route.Offset != gesture.Offset ? $"Target adjusted. {place} Check the ring." : place;
             }
-            if (Selected) return ToioMRSetup.OnHeadset
-                ? "Drag a fist to preview the route. Open your hand to move."
-                : "Right-drag to preview the route. Release to move.";
-            return ToioMRSetup.OnHeadset ? $"Pinch and trace a loop around cube #{ready.rover} only."
-                : $"Left-drag a loop around cube #{ready.rover} only.";
+            if (!suggestion.HasValue) return $"No clear spot in {Landmark}. Make room and retry.";
+            if (Selected) return suggestion != ready.spot.Position ? "The dot moved to a clear spot. Check the ring."
+                : "Check the target ring before releasing.";
+            return ToioMRSetup.OnHeadset ? "Pinch and trace a loop." : "Left-drag a loop.";
+        }
+
+        void ShowCue()
+        {
+            reading = false;
+            if (ready == null) Prepare();
+            else Suggest();
+            rebuild();
+        }
+
+        void Reread()
+        {
+            gesture.Deselect();
+            gesture.Goal = null;
+            suggestion = null;
+            notify(null);
+            reading = true;
+            page = passages.Count - 1;
+            rebuild();
+        }
+
+        void Restart()
+        {
+            Discard();
+            last = null;
+            arrival = null;
+            passages.Clear();
+            ShowCue();
         }
 
         public void Build()
         {
-            var map = ready ?? last;
-            bool busy = starts != null;
-            var cue = busy ? ready : null;
+            var cue = Selection == null ? null : ready;
+            var map = cue ?? last;
+            panel.StoryCast = map?.cast;
             ink.StoryZones(map == null ? null : Array.ConvertAll(map.zones, z => z.Bounds),
-                map?.landmarks, cue?.goal ?? -1, suggestion);
-            panel.Section($"THE THREE LITTLE PIGS    /    {(Finished ? last.number : Number)} OF {StoryDirector.Turns}");
-            string direction = ready?.direction;
-            if (cue != null && suggestion != cue.spot.Position)
-                direction = suggestion.HasValue
-                    ? $"Move #{cue.rover} {cue.cast[cue.rover - 1]} inside {cue.landmarks[cue.goal]}. The dot has moved to a clear spot."
-                    : $"No clear spot found in {cue.landmarks[cue.goal]} for #{cue.rover}. Make room and retry.";
-            panel.Note(Finished ? "The end" : message ?? direction ?? (request != null ? "Preparing a direction..." :
-                last == null ? "Place all four cubes on the mat, then choose Prepare." : $"Prepare to continue with turn {Number}."));
-            if (map != null) panel.Cast(map.cast, cue?.rover ?? 0);
-            else panel.Note(ToioMRSetup.OnHeadset ? "Pinch a loop to select. Drag a fist and open your hand to move."
-                : "Left-drag a loop to select. Right-drag to move.");
-            panel.Passage(last != null ? $"Turn {last.number}\n{last.narration}" :
-                "Move the chosen cube until its center is inside the highlighted landmark. The bullseye suggests a spot. Any clear spot inside counts.",
-                textPage, page => { textPage = page; rebuild(); });
-            void Restart()
+                map?.landmarks, cue?.goal ?? -1, cue == null ? null : suggestion);
+
+            void Exit() { Close(); rebuild(); }
+            void Halt() { Stop("Retry this direction with a fresh lasso."); rebuild(); }
+            void Retry() { Prepare(); rebuild(); }
+            void Earlier() { page--; rebuild(); }
+
+            const string title = "The Three Little Pigs";
+            string turn = $"Turn {Number} of {StoryDirector.Turns}";
+            (string, Action) exit = ("Exit story", Exit), stop = ("Stop", Halt), restart = ("Restart", Restart);
+            if (cue != null)
             {
-                Discard();
-                last = null;
-                arrival = null;
-                textPage = 0;
-                Prepare();
-                rebuild();
+                panel.ReaderCue(Halt, last != null && !Selected ? Reread : null);
             }
-            void Back() { Close(); rebuild(); }
-            if (Finished) panel.Row(("Restart", Restart, Mint), ("Back to cubes", Back, default));
-            else if (busy) panel.Row(("Stop", () => { Stop("Stopped. Retry when ready."); rebuild(); }, Amber), ("Back", Back, default));
+            else if (reading)
+            {
+                var passage = passages[page];
+                (string, Action) earlier = page > 0 ? ("Earlier", Earlier) : default;
+                if (page < passages.Count - 1)
+                    panel.ReaderPage("Earlier passage", $"{page + 1} of {passages.Count}", passage,
+                        starts != null ? stop : default, earlier, ("Latest passage", Reread));
+                else if (Finished)
+                    panel.ReaderPage("The end", $"{last.number} of {last.total}", passage, earlier, exit, restart);
+                else
+                {
+                    (string, Action) next = request != null ? ("Preparing...", null)
+                        : message != null ? ("Retry", Retry) : ("Show cue", ShowCue);
+                    panel.ReaderPage(message ?? title, $"Turn {last.number} of {last.total}", passage,
+                        starts != null ? stop : exit, earlier, next, message != null);
+                }
+            }
+            else if (message != null)
+                panel.ReaderPage("Story paused", turn, message, exit, last != null ? restart : default, ("Retry", Retry));
+            else if (request != null)
+                panel.ReaderPage(title, turn, "Preparing a direction. Keep all four cubes on the mat.",
+                    stop, default, default);
             else
-            {
-                void Resume() { Prepare(); rebuild(); }
-                string action = message == null ? "Prepare" : "Retry";
-                if (last == null) panel.Row((action, Resume, Mint), ("Back", Back, default));
-                else panel.Row((action, Resume, Mint), ("Restart", Restart, default), ("Back", Back, default));
-            }
+                panel.ReaderPage(title, turn, "Place all four cubes on the mat. Move the highlighted cube into its landmark to reveal each passage.",
+                    exit, default, ("Prepare", ShowCue));
         }
     }
 }

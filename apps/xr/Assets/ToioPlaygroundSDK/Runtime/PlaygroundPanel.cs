@@ -10,6 +10,7 @@ namespace toio.Playground
     internal sealed class PlaygroundPanel
     {
         const int Width = 368, QuestHeight = 666, Padding = 24, ShortcutWidth = 168;
+        const int ReaderWidth = 660, ReaderHeight = 270, CueHeight = 108;
         const float MetersPerPixel = .00058f;
         static readonly Rect GripZone = new(-92, -QuestHeight * .5f - 52, 184, 56);
         static Sprite disk;
@@ -23,7 +24,7 @@ namespace toio.Playground
         static readonly Color RestingIcon = new Color32(14, 26, 40, 180);
         static readonly Color OpenIcon = new Color32(30, 100, 94, 240);
 
-        readonly RectTransform panel, content, shortcut, robots;
+        readonly RectTransform panel, content, shortcut, robots, reader;
         readonly Image grip, close, settings, robotIcon, tapFlash;
         readonly Text notice;
         readonly Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -32,6 +33,7 @@ namespace toio.Playground
         readonly bool headset = ToioMRSetup.OnHeadset;
         readonly Text status;
         readonly Text detail;
+        Text cueTitle, cueHint;
 
         struct MenuHit
         {
@@ -52,14 +54,17 @@ namespace toio.Playground
         MenuHit pointer;
         Vector3 grabPoint;
         float grabDistance;
-        public bool Visible => panel.gameObject.activeSelf;
+        bool usingReader;
+        RectTransform Window => usingReader ? reader : panel;
+        public string[] StoryCast { private get; set; }
+        public bool Visible => Window.gameObject.activeSelf;
         public bool Engaged { get; private set; }
         public Vector3 TouchNormal { get; private set; }
         public (Vector3 origin, Vector3 hit)? OtherAim { get; private set; }
         float aspect;
         int y;
 
-        public PlaygroundPanel(Transform parent, ToioActor[] actors)
+        public PlaygroundPanel(Transform parent, ToioActor[] actors, ToioBoard board)
         {
             int height = headset ? QuestHeight : 740;
             var canvas = new GameObject("Playground controls", typeof(Canvas)).GetComponent<Canvas>();
@@ -92,6 +97,27 @@ namespace toio.Playground
             status = Label("", panel, Padding, 55, 320, 52, 17, Mint);
             detail = Label("", panel, Padding, headset ? 588 : 656, 320, 70, 17, Subtle);
             content = Element("Page", panel, 0, 0, Width, height);
+
+            // Resize from the bottom so Stop stays put between reading and acting.
+            reader = Element("Story reader", (RectTransform)canvas.transform, 0, 0, ReaderWidth, ReaderHeight);
+            reader.pivot = new Vector2(.5f, 0);
+            if (headset)
+            {
+                reader.SetParent(board.transform, false);
+                var book = reader.gameObject.AddComponent<Canvas>();
+                book.renderMode = RenderMode.WorldSpace;
+                book.sortingOrder = canvas.sortingOrder;
+                reader.localScale = Vector3.one * (.444f / ReaderWidth);
+                reader.localPosition = new Vector3(0, .012f, board.SizeMeters.y * .5f + .08f);
+                reader.localRotation = Quaternion.Euler(30, 0, 0);
+            }
+            else
+            {
+                reader.anchorMin = reader.anchorMax = new Vector2(.5f, 1);
+                reader.anchoredPosition = new Vector2(0, -ReaderHeight - 18);
+            }
+            Rounded(reader, Ink, 22);
+            reader.gameObject.SetActive(false);
 
             if (headset)
             {
@@ -177,9 +203,11 @@ namespace toio.Playground
 
         void RefreshRobots()
         {
-            foreach (var (actor, role, position, battery) in readings)
+            for (int i = 0; i < readings.Count; i++)
             {
-                role.text = actor ? actor.role : "Unassigned";
+                var (actor, role, position, battery) = readings[i];
+                role.text = StoryCast != null && i < StoryCast.Length ? $"#{i + 1}\n{StoryCast[i]}"
+                    : actor ? actor.role : "Unassigned";
                 role.color = actor ? actor.color : Subtle;
                 bool connected = actor && actor.IsConnected;
                 bool tracked = actor && actor.IsTracked;
@@ -219,6 +247,16 @@ namespace toio.Playground
             return rt;
         }
 
+        static Image Rounded(RectTransform rect, Color color, float radius)
+        {
+            var image = rect.gameObject.AddComponent<Image>();
+            image.color = color;
+            image.sprite = Disk();
+            image.type = Image.Type.Sliced;
+            image.pixelsPerUnitMultiplier = 32 / radius;
+            return image;
+        }
+
         Text Label(string value, RectTransform parent, int x, int top, float w, int h,
                    int size, Color color, bool bold = false, bool center = false)
         {
@@ -234,10 +272,18 @@ namespace toio.Playground
             return text;
         }
 
-        public void SetText(string connection, string hint, string feedback, ToioBoard board)
+        public void SetText(string heading, string hint, string feedback, ToioBoard board)
         {
-            status.text = connection;
-            detail.text = hint;
+            if (cueTitle)
+            {
+                cueTitle.text = heading;
+                cueHint.text = hint;
+            }
+            else if (!usingReader)
+            {
+                status.text = heading;
+                detail.text = hint;
+            }
             if (robots.gameObject.activeSelf) RefreshRobots();
             if (!headset) return;
             var message = notice.transform.parent;
@@ -249,10 +295,23 @@ namespace toio.Playground
             notice.text = feedback;
         }
 
-        public void Reset()
+        public void Reset(bool useReader)
         {
-            for (int i = content.childCount - 1; i >= 0; i--)
-                UnityEngine.Object.Destroy(content.GetChild(i).gameObject);
+            var page = usingReader ? reader : content;
+            for (int i = page.childCount - 1; i >= 0; i--)
+                UnityEngine.Object.Destroy(page.GetChild(i).gameObject);
+            if (usingReader != useReader)
+            {
+                bool visible = Visible;
+                Window.gameObject.SetActive(false);
+                usingReader = useReader;
+                Window.gameObject.SetActive(visible);
+                if (usingReader) robots.gameObject.SetActive(false);
+                HighlightShortcuts();
+                aspect = 0;
+            }
+            cueTitle = cueHint = null;
+            StoryCast = null;
             y = 106;
             buttons.Clear();
         }
@@ -269,15 +328,50 @@ namespace toio.Playground
             y += 70;
         }
 
-        public void Cast(string[] roles, int performer)
+        void ReaderButton((string label, Action action) item, int x, int width, bool primary = false)
         {
-            for (int i = 0; i < roles.Length; i++)
-            {
-                bool active = performer == i + 1;
-                Label($"#{i + 1}  {roles[i]}", content, Padding + i % 2 * 160, y + i / 2 * 29,
-                    160, 29, 17, active ? Amber : Subtle, active);
-            }
-            y += 70;
+            var (label, action) = item;
+            if (label == null) return;
+            var rect = Element(label, reader, x, reader.sizeDelta.y - 76, width, 60);
+            bool stop = label == "Stop";
+            var bg = Rounded(rect, stop ? new Color32(71, 56, 51, 255) : primary && action != null ? Mint : Slate, 15);
+            var color = stop ? Amber : action == null ? Subtle : primary ? Ink : Color.white;
+            if (stop) Rounded(Element("Stop icon", rect, 31, 23, 14, 14), Amber, 2);
+            int inset = stop ? 22 : 0;
+            Label(label, rect, inset, 0, width - inset, 60, 21, color, true, true);
+            if (action != null) buttons.Add((bg, bg.color, action));
+        }
+
+        public void ReaderPage(string title, string progress, string passage,
+            (string, Action) left, (string, Action) middle, (string, Action) right, bool warning = false)
+        {
+            reader.sizeDelta = new Vector2(ReaderWidth, ReaderHeight);
+            var heading = Label(title, reader, Padding, 10, 456, 38, 21, warning ? Amber : Mint, true);
+            heading.resizeTextForBestFit = true;
+            heading.resizeTextMinSize = 15;
+            heading.resizeTextMaxSize = 21;
+            Label(progress, reader, 480, 10, 156, 38, 19, Subtle, true).alignment = TextAnchor.MiddleRight;
+            var body = Label(passage, reader, Padding, 48, ReaderWidth - 2 * Padding, 136, 24, Color.white);
+            body.lineSpacing = 1.08f;
+            body.resizeTextForBestFit = true;
+            body.resizeTextMinSize = 18;
+            body.resizeTextMaxSize = 24;
+            ReaderButton(left, Padding, 136);
+            ReaderButton(middle, 180, 162);
+            ReaderButton(right, 434, 202, true);
+        }
+
+        public void ReaderCue(Action stop, Action reread)
+        {
+            reader.sizeDelta = new Vector2(ReaderWidth, CueHeight);
+            ReaderButton(("Stop", stop), Padding, 136);
+            int width = reread == null ? 456 : 300;
+            cueTitle = Label("", reader, 180, 18, width, 34, 23, Amber, true);
+            cueHint = Label("", reader, 180, 52, width, 46, 19, Color.white);
+            cueHint.resizeTextForBestFit = true;
+            cueHint.resizeTextMinSize = 16;
+            cueHint.resizeTextMaxSize = 19;
+            if (reread != null) ReaderButton(("Reread", reread), 500, 136);
         }
 
         // Reserve the same space for every passage so Next and Stop stay put.
@@ -354,6 +448,15 @@ namespace toio.Playground
                 aspect = camera.aspect;
                 const float panelWidth = (Width + 28f) / 860f;
                 var size = setup.board.SizeMeters;
+                if (usingReader)
+                {
+                    // Reserve the full reading area even while the cue is short. The mat stays still.
+                    const float top = (ReaderHeight + 64f) / 860f;
+                    camera.orthographicSize = Mathf.Max(size.y * .53f / (1 - top), size.x * .56f / aspect);
+                    camera.transform.position = setup.board.transform.position - camera.transform.forward
+                        + camera.transform.up * (camera.orthographicSize * top);
+                    return;
+                }
                 camera.orthographicSize = Mathf.Max(size.y * .60f, size.x * .56f / Mathf.Max(.4f, aspect - panelWidth));
                 camera.transform.position = setup.board.transform.position - camera.transform.forward
                     + camera.transform.right * (camera.orthographicSize * panelWidth);
@@ -386,7 +489,7 @@ namespace toio.Playground
                     PlaceNear(eye);
                 notice.transform.parent.gameObject.SetActive(false);
             }
-            panel.gameObject.SetActive(open);
+            Window.gameObject.SetActive(open);
             HighlightShortcuts();
         }
 
@@ -419,6 +522,14 @@ namespace toio.Playground
 
         bool Contains(RectTransform surface, Vector2 local)
         {
+            // Prose is passive. A ray crossing it must not claim a pinch above the mat.
+            if (surface == reader)
+            {
+                var point = reader.TransformPoint(local);
+                foreach (var (image, _, _) in buttons)
+                    if (Over(image, point)) return true;
+                return false;
+            }
             if (surface.rect.Contains(local)) return true;
             if (surface == panel) return GripZone.Contains(local);
             return robots.gameObject.activeSelf && robots.rect.Contains(robots.InverseTransformPoint(surface.TransformPoint(local)));
@@ -436,10 +547,10 @@ namespace toio.Playground
             tap = false;
             var surface = shortcut;
             bool overDock = Near(shortcut, hand.tip, out local, out float front);
-            if (Visible && Near(panel, hand.tip, out var panelPoint, out float panelFront) &&
+            if (Visible && Near(Window, hand.tip, out var panelPoint, out float panelFront) &&
                 (!overDock || Mathf.Abs(panelFront) < Mathf.Abs(front)))
             {
-                surface = panel;
+                surface = Window;
                 local = panelPoint;
                 front = panelFront;
             }
@@ -468,10 +579,10 @@ namespace toio.Playground
         {
             var surface = shortcut;
             bool overDock = Intersect(ray, shortcut, out point, out float distance);
-            if (Visible && Intersect(ray, panel, out var panelPoint, out float panelDistance) &&
+            if (Visible && Intersect(ray, Window, out var panelPoint, out float panelDistance) &&
                 (!overDock || panelDistance < distance))
             {
-                surface = panel;
+                surface = Window;
                 point = panelPoint;
             }
             else if (!overDock) return null;
@@ -556,7 +667,7 @@ namespace toio.Playground
             return panel.TransformPoint((Vector2)grabPoint);
         }
 
-        bool Highlight(Image image, Color color, bool inside, Vector3 hit)
+        bool Over(Image image, Vector3 hit)
         {
             var rect = image.rectTransform;
             var bounds = rect.rect;
@@ -565,7 +676,12 @@ namespace toio.Playground
                 bounds.min -= Vector2.one * 3;
                 bounds.max += Vector2.one * 3;
             }
-            bool over = inside && bounds.Contains(rect.InverseTransformPoint(hit));
+            return bounds.Contains(rect.InverseTransformPoint(hit));
+        }
+
+        bool Highlight(Image image, Color color, bool inside, Vector3 hit)
+        {
+            bool over = inside && Over(image, hit);
             image.color = over ? Color.Lerp(color, Color.white, .35f) : color;
             return over;
         }
@@ -632,15 +748,20 @@ namespace toio.Playground
             }
             HighlightShortcuts();
             if (!Visible) return false;
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(panel, mouse, null, out local);
-            bool inside = panel.rect.Contains(local);
-            PointAtButtons(panel.TransformPoint(local), inside, setup.Pressed);
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(Window, mouse, null, out local);
+            bool inside = Window.rect.Contains(local);
+            PointAtButtons(Window.TransformPoint(local), inside, setup.Pressed);
             return inside;
         }
 
         void PointAtWindow(ToioMRSetup setup, MenuHit next, Vector3 hit)
         {
             HighlightShortcuts();
+            if (usingReader)
+            {
+                PointAtButtons(hit, true, next.click);
+                return;
+            }
             if (close.gameObject.activeSelf && Highlight(close, Slate, true, hit) && next.click)
             {
                 ShowPanel(false, setup.ViewCamera.transform);
@@ -668,7 +789,7 @@ namespace toio.Playground
             {
                 if (!Highlight(image, color, inside, buttonPoint) || !click) continue;
                 invoke = action;
-                if (headset)
+                if (headset && !usingReader)
                 {
                     // The flash survives callbacks that immediately rebuild the row.
                     tapFlash.rectTransform.anchoredPosition = image.rectTransform.anchoredPosition;

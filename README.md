@@ -132,12 +132,13 @@ All `Assets/`, `Builds/`, and `Library/` paths below are relative to `apps/xr/`.
 
 Wait for **4 connected**, then choose **LLM-led → Prepare**. Cubes **#1–3** play the pigs and **#4** plays the wolf. Keep all four on the mat, including the first two pigs after the wolf eats them. The same agents as in Human-led direct the [12 passages of The Three Little Pigs](#llm-led-storytelling). No teaching is needed.
 
-1. Read the direction. Amber marks the requested cube and its landmark. The dot suggests a reachable spot. If another cube or a block is in the way, the dot can move within the landmark. Any clear spot inside the outline counts.
+1. Look just beyond the far edge of the mat. The reader shrinks to a short cue when the first direction is ready. Amber marks the requested cube and its landmark. The dot suggests a reachable spot. If another cube or a block is in the way, the dot can move within the landmark. Any clear spot inside the outline counts. Open the **robot** icon to check all four roles and connections.
 2. **Lasso** just that cube. On Quest, pinch, trace a loop and release. On desktop, left-drag the loop. A red loop means the selection is wrong.
 3. **Make a fist** above the mat and drag. Check the line and target ring before opening your hand to move. On desktop, right-drag and release. The line takes a straight path when clear and bends around other cubes and blocks. An occupied target can shift to a nearby clear spot. If you aim inside the landmark, the ring stays inside it. Red means there is no safe route to the target. If you stop short of the landmark, the same cube stays selected.
-4. When the cube settles with its center inside the outline, read the completed passage. The next direction loads automatically. Each turn needs a new lasso and drag. Receiving a direction never starts a move.
+4. When the cube settles with its center inside the outline, read the completed passage. The next direction loads in the background. Choose **Show cue** when you're ready to see the next cube and landmark. Each turn needs a fresh lasso and drag.
+5. Before selecting a cube, choose **Reread** to return to the latest passage. **Earlier** steps back through completed passages and **Latest passage** returns to the current one. Browsing changes only the text. The cubes stay put.
 
-**Stop** (or **Space** on desktop) cancels a request or interrupts a move. Choose **Retry** and lasso again. **Back** or closing the panel stops the turn and keeps completed passages. If the path is cut off, return to **Cubes** to make room, then reopen **LLM-led → Prepare**. After a completed turn, choose **Stop → Restart** or **Restart** at the end to begin again from the current positions.
+**Stop** stays at the lower left. Use your free hand on Quest or press **Space** on desktop to cancel a request or interrupt a move. Choose **Retry** and lasso again. **Exit story** or closing the reader with the sliders icon keeps completed passages for the current session. If the path is cut off, choose **Stop → Exit story**, make room, then reopen **LLM-led**. Choose **Show cue** to continue from a saved passage or **Prepare** for the first turn. After a completed turn, choose **Stop → Restart** or **Restart** at the end to begin again from the current positions.
 
 ### Human-led in Unity and on Quest
 

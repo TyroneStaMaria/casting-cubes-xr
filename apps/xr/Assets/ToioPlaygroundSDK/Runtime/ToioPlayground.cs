@@ -37,7 +37,7 @@ namespace toio.Playground
 
         void Start()
         {
-            panel = new PlaygroundPanel(transform, manager.actors);
+            panel = new PlaygroundPanel(transform, manager.actors, Board);
             ink = new PlaygroundInk(transform, Board, lineMaterial);
             manual = new StoryPlayback(manager);
             gesture = new CubeGesture(Board, manager.actors, Notify, MoveSelection) { Route = new DragRoute() };
@@ -75,7 +75,7 @@ namespace toio.Playground
             if (!Playing) editingBlocks = false;
             if (!Playing && story.Open) story.Close();
             if (!Playing || editingBlocks) gesture.Cancel();
-            panel.Reset();
+            panel.Reset(directed.Open);
             if (placement is { SettingCenter: true })
             {
                 panel.Section("01     PICK UP THE PIN");
@@ -320,9 +320,10 @@ namespace toio.Playground
             {
                 nextStatus = Time.unscaledTime + .1f;
                 string status = recorder.IsReplaying ? "Playback   /   motors disconnected" : manager.Status;
-                if (story.Open) status = (story == directed ? "LLM-led   /   " : "Human-led   /   ") + status;
+                if (human.Open) status = "Human-led   /   " + status;
                 if (recorder.IsRecording) status = "Recording   /   " + status;
-                panel.SetText(status, Hint(), feedbackUntil > Time.unscaledTime ? feedback : null, Board);
+                panel.SetText(directed.Open ? directed.CueTitle : status, Hint(),
+                    feedbackUntil > Time.unscaledTime ? feedback : null, Board);
             }
         }
 

@@ -23,9 +23,8 @@ namespace toio.Playground
         readonly MaterialPropertyBlock colors = new();
         readonly Transform handles, pivot, storyZoneRoot;
         readonly List<LineRenderer> storyZones = new();
-        readonly List<(Image plate, Text label)> zoneLabels = new();
-        readonly List<Image> castMarkers = new();
-        Image suggestedSpot;
+        Image landmark, castMarker, suggestedSpot, blockedTarget;
+        Text landmarkName, cubeNumber;
         readonly List<(ToioActor actor, LineRenderer ring, LineRenderer guide,
                        LineRenderer target, LineRenderer drag)> selections = new();
 
@@ -251,6 +250,8 @@ namespace toio.Playground
 
         public void Destination(CubeGesture gesture, bool aligned, ToioActor requested, Vector2? destination, StoryPlayback manual)
         {
+            bool blocked = requested && gesture.Dragging && gesture.Blocked;
+            if (blockedTarget) blockedTarget.gameObject.SetActive(blocked);
             turnCenter.enabled = aligned && gesture.Turning;
             if (turnCenter.enabled)
                 turnCenter.transform.localPosition = board.MatToLocal(gesture.Pivot) + Vector3.up * .027f;
@@ -314,6 +315,19 @@ namespace toio.Playground
                 Tint(target, color);
                 target.transform.localPosition = board.MatToLocal(dots) + Vector3.up * .003f;
                 target.transform.localScale = Vector3.one * (drag.enabled ? 1 : 1 + .13f * Mathf.Sin(Time.time * 6));
+                if (focus && blocked)
+                {
+                    if (!blockedTarget)
+                    {
+                        var (plate, cross) = Badge("Blocked target", new Vector2(76, 76), 62);
+                        blockedTarget = plate;
+                        plate.color = Color.clear;
+                        cross.color = Color.red;
+                        cross.text = "×";
+                    }
+                    var p = target.transform.localPosition;
+                    blockedTarget.rectTransform.anchoredPosition = new Vector2(p.x, p.z) / waypointLabels.localScale.x;
+                }
             }
         }
 
@@ -391,20 +405,22 @@ namespace toio.Playground
             SetLine(storyPaths[index], points, color);
         }
 
-        internal void CastMarkers(int rover)
+        internal void CastMarker(int rover, bool showSpot)
         {
-            while (castMarkers.Count < selections.Count) castMarkers.Add(Number(castMarkers.Count + 1));
-            for (int i = 0; i < castMarkers.Count; i++)
+            if (suggestedSpot) suggestedSpot.gameObject.SetActive(showSpot);
+            if (!castMarker)
             {
-                var marker = castMarkers[i];
-                var actor = selections[i].actor;
-                marker.gameObject.SetActive(actor && actor.IsTracked);
-                if (!marker.gameObject.activeSelf) continue;
-                var point = board.MatToLocal(actor.MatPosition);
-                // This canvas lies flat. Negative local Z lifts the number above the cube.
-                marker.rectTransform.localPosition = new Vector3(point.x, point.z, -.028f) / waypointLabels.localScale.x;
-                marker.color = i + 1 == rover ? PlaygroundPanel.Amber : ZoneColor;
+                (castMarker, cubeNumber) = Badge("Performer", new Vector2(52, 52), 34);
+                castMarker.sprite = PlaygroundPanel.Disk();
+                castMarker.color = PlaygroundPanel.Amber;
             }
+            var actor = selections[rover - 1].actor;
+            castMarker.gameObject.SetActive(actor && actor.IsTracked);
+            if (!castMarker.gameObject.activeSelf) return;
+            cubeNumber.text = rover.ToString();
+            var point = board.MatToLocal(actor.MatPosition);
+            // This canvas lies flat. Negative local Z lifts the number above the cube.
+            castMarker.rectTransform.localPosition = new Vector3(point.x, point.z, -.028f) / waypointLabels.localScale.x;
         }
 
         void RoundedZone(LineRenderer line, Rect zone)
@@ -441,10 +457,13 @@ namespace toio.Playground
                 var p = board.MatToLocal(spot.Value);
                 suggestedSpot.rectTransform.anchoredPosition = new Vector2(p.x, p.z) / waypointLabels.localScale.x;
             }
-            if (names == null)
-                foreach (var marker in castMarkers) marker.gameObject.SetActive(false);
-            while (zoneLabels.Count < (names?.Length ?? 0)) zoneLabels.Add(Badge("Landmark", new Vector2(246, 48), 31));
-            foreach (var (plate, _) in zoneLabels) plate.gameObject.SetActive(names != null);
+            if (goal < 0 && castMarker) castMarker.gameObject.SetActive(false);
+            if (goal >= 0 && !landmark)
+            {
+                (landmark, landmarkName) = Badge("Landmark", new Vector2(246, 48), 31);
+                landmark.color = PlaygroundPanel.Amber;
+            }
+            if (landmark) landmark.gameObject.SetActive(goal >= 0);
             while (storyZones.Count < count)
             {
                 var line = Line(storyZoneRoot, "Story zone", .0015f, ZoneColor);
@@ -463,15 +482,16 @@ namespace toio.Playground
                 line.enabled = true;
                 var color = goal == i ? PlaygroundPanel.Amber : ZoneColor;
                 Tint(line, color);
-                line.widthMultiplier = goal == i ? .0035f : .0015f;
+                line.widthMultiplier = goal == i ? .0035f : names != null ? .0008f : .0015f;
                 if (names != null)
                 {
                     RoundedZone(line, zone);
-                    var (plate, label) = zoneLabels[i];
-                    label.text = names[i];
-                    plate.color = color;
-                    var pos = board.MatToLocal(new Vector2(zone.center.x, zone.yMin - 9));
-                    plate.rectTransform.anchoredPosition = new Vector2(pos.x, pos.z) / waypointLabels.localScale.x;
+                    if (goal != i) continue;
+                    landmarkName.text = names[i];
+                    // Keep the label off the route and out from under the parked cubes.
+                    float y = zone.center.y < board.Rect.center.y ? board.Rect.yMin - 18 : zone.yMax + 16;
+                    var pos = board.MatToLocal(new Vector2(zone.center.x, y));
+                    landmark.rectTransform.anchoredPosition = new Vector2(pos.x, pos.z) / waypointLabels.localScale.x;
                     continue;
                 }
                 line.positionCount = 4;
