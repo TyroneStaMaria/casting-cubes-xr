@@ -6,7 +6,7 @@ namespace toio.Playground
     // Driven by the performer's controls, after the manager updates the navigators.
     internal sealed class StoryPlayback
     {
-        const float SamplesPerSecond = 80;
+        const float SamplesPerSecond = StoryPreviewRoute.SamplesPerSecond;
         const float Clearance = 33; // Same turning circles as the story planner.
         readonly ToioManager manager;
         readonly Dictionary<Cube, (ToioActor actor, StoryPose[] path)> parts = new();
@@ -19,6 +19,22 @@ namespace toio.Playground
         static StoryPose At(StoryPose[] path, int i) => path[Mathf.Min(i, path.Length - 1)];
         static Vector2 Position(StoryPose p) => new(p.x, p.y);
         static Vector2 Stopping(CubeHandle h) => new((float)h.stopXPred, (float)h.stopYPred);
+
+        public bool BeginPreview(int actorIndex, StoryMovement movement, out string error)
+        {
+            Stop();
+            if (!manager || !manager.board || manager.Manager == null || manager.IsConnecting)
+                return Abort("Connect the cubes first.", out error);
+            if (manager.actors == null || actorIndex < 0 || actorIndex >= manager.actors.Length)
+                return Abort("Select a valid cube first.", out error);
+            var actor = manager.actors[actorIndex];
+            if (!actor || !actor.CanMove || actor.Cube.isCollisionDetected)
+                return Abort($"Check cube {actorIndex + 1} on the mat.", out error);
+            if (!StoryPreviewRoute.TryBuild(actorIndex + 1, actor.MatPosition.x, actor.MatPosition.y,
+                    actor.Heading, movement, out var track, out error))
+                return false;
+            return Begin(new[] { track }, out error);
+        }
 
         public bool Begin(StoryTrack[] tracks, out string error)
         {
