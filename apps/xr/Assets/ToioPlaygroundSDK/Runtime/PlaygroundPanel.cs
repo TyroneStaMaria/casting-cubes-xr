@@ -32,11 +32,20 @@ namespace toio.Playground
         readonly bool headset = ToioMRSetup.OnHeadset;
         readonly Text status;
         readonly Text detail;
+
+        struct MenuHit
+        {
+            public RectTransform surface;
+            public Vector2 local;
+            public bool touch, click, pinch;
+            public bool Pressed => click || pinch;
+        }
+
         bool pointerLeft, dragging, placed;
-        RectTransform leftReady, rightReady, aimSurface;
+        RectTransform leftReady, rightReady;
+        MenuHit pointer;
         Vector3 grabPoint;
         float grabDistance;
-        Vector2? aim;
         public bool Visible => panel.gameObject.activeSelf;
         public bool Engaged { get; private set; }
         public Vector3 TouchNormal { get; private set; }
@@ -349,9 +358,7 @@ namespace toio.Playground
 
         void ShowPanel(bool open, Transform eye)
         {
-            var normal = TouchNormal;
             CancelInteraction();
-            TouchNormal = normal; // The cursor still needs the tap normal for this frame.
             if (open && headset)
             {
                 // Keep a nearby placement. Calling the menu from across the room brings it back into view.
@@ -379,9 +386,9 @@ namespace toio.Playground
         public void CancelInteraction()
         {
             TouchNormal = default;
-            aim = null;
-            aimSurface = leftReady = rightReady = null;
-            dragging = false;
+            pointer = default;
+            leftReady = rightReady = null;
+            Engaged = dragging = false;
             foreach (var (image, color, _) in buttons) image.color = color;
             HighlightShortcuts();
             if (!headset) return;
@@ -405,15 +412,12 @@ namespace toio.Playground
             return front >= -.04f && front <= .055f && Contains(surface, local);
         }
 
-        RectTransform Touch(ToioMRSetup.HandContact? hand, ref RectTransform ready, out Vector2 local, out bool tap)
+        RectTransform Touch(ToioMRSetup.HandContact hand, ref RectTransform ready, out Vector2 local, out bool tap)
         {
-            local = default;
             tap = false;
-            if (!hand.HasValue) return ready = null;
-            var tip = hand.Value.tip;
             var surface = shortcut;
-            bool overDock = Near(shortcut, tip, out local, out float front);
-            if (Visible && Near(panel, tip, out var panelPoint, out float panelFront) &&
+            bool overDock = Near(shortcut, hand.tip, out local, out float front);
+            if (Visible && Near(panel, hand.tip, out var panelPoint, out float panelFront) &&
                 (!overDock || Mathf.Abs(panelFront) < Mathf.Abs(front)))
             {
                 surface = panel;
@@ -423,8 +427,8 @@ namespace toio.Playground
             else if (!overDock) return ready = null;
             // Arm on the way in, then require a finger lift before another tap, even across page changes.
             if (ready != surface) ready = null;
-            if (front > .02f && !hand.Value.pinching && !hand.Value.fist) ready = surface;
-            tap = ready && (front <= .006f || hand.Value.down);
+            if (front > .02f && !hand.pinching && !hand.fist) ready = surface;
+            tap = ready && (front <= .006f || hand.down);
             if (tap) ready = null;
             return surface;
         }
@@ -441,44 +445,84 @@ namespace toio.Playground
             return Contains(surface, point);
         }
 
-        RectTransform Aim(ToioMRSetup setup, out Vector2 point)
+        RectTransform Aim(Ray ray, out Vector2 point)
         {
             var surface = shortcut;
-            bool overDock = Intersect(setup.Pointer, shortcut, out point, out float distance);
-            if (Visible && Intersect(setup.Pointer, panel, out var panelPoint, out float panelDistance) &&
+            bool overDock = Intersect(ray, shortcut, out point, out float distance);
+            if (Visible && Intersect(ray, panel, out var panelPoint, out float panelDistance) &&
                 (!overDock || panelDistance < distance))
             {
                 surface = panel;
                 point = panelPoint;
             }
             else if (!overDock) return null;
-            if (aimSurface == surface && aim is Vector2 previous && pointerLeft == setup.PointerLeft && Vector2.Distance(point, previous) < 75)
-                point = Vector2.Lerp(previous, point, 1 - Mathf.Exp(-28 * Time.unscaledDeltaTime));
-            pointerLeft = setup.PointerLeft;
-            aim = point;
-            aimSurface = surface;
             return surface;
         }
 
-        bool Drag(ToioMRSetup setup, out Vector3 hit)
+        MenuHit Probe(ToioMRSetup.HandContact? hand, Ray? ray, ref RectTransform ready, MatPlacement placement)
         {
-            // Keep the original contact point attached to the same finger or ray in three dimensions.
-            var hand = pointerLeft ? setup.LeftHand : setup.RightHand;
-            Vector3 target;
-            if (grabDistance == 0 && hand is { pinching: true } contact)
+            // Only a fresh pinch can start an interaction, including after tracking returns.
+            if (hand is not { } contact || (contact.pinching && !contact.down))
             {
-                TouchNormal = -panel.forward;
-                target = contact.tip;
+                ready = null;
+                return default;
             }
-            else if (grabDistance > 0 && setup.HasPointer && setup.Held && setup.PointerLeft == pointerLeft)
-                target = setup.Pointer.GetPoint(grabDistance);
+            MenuHit hit = default;
+            hit.surface = Touch(contact, ref ready, out hit.local, out hit.click);
+            if (hit.surface) hit.touch = true;
             else
             {
-                hit = panel.TransformPoint((Vector2)grabPoint);
-                CancelInteraction();
-                return true;
+                if (!ray.HasValue || placement != null && (placement.SettingCenter
+                    ? placement.PinNear(hand) : placement.NearHandle(hand))) return default;
+                hit.surface = Aim(ray.Value, out hit.local);
+                if (!hit.surface) return default;
+                hit.click = contact.down;
             }
+            hit.pinch = contact.down;
+            return hit;
+        }
 
+        MenuHit PickHand(ToioMRSetup setup, MatPlacement placement)
+        {
+            var left = Probe(setup.LeftHand, setup.LeftRay, ref leftReady, placement);
+            var right = Probe(setup.RightHand, setup.RightRay, ref rightReady, placement);
+            if (!left.surface && !right.surface) return default;
+            // An idle menu ray must not swallow a press on the mat.
+            if (!left.Pressed && !right.Pressed && setup.Pressed) return default;
+
+            bool useLeft = pointerLeft;
+            if (!left.surface || !right.surface) useLeft = left.surface;
+            else if (left.Pressed != right.Pressed) useLeft = left.Pressed;
+            else if (left.touch != right.touch) useLeft = left.touch;
+            var hit = useLeft ? left : right;
+            if (!hit.touch)
+            {
+                setup.SelectRay(useLeft);
+                if (useLeft == pointerLeft && !pointer.touch && pointer.surface == hit.surface &&
+                    Vector2.Distance(hit.local, pointer.local) < 75)
+                    hit.local = Vector2.Lerp(pointer.local, hit.local, 1 - Mathf.Exp(-28 * Time.unscaledDeltaTime));
+            }
+            pointerLeft = useLeft;
+            return hit;
+        }
+
+        bool Holding(ToioMRSetup setup)
+        {
+            if (!pointer.Pressed || (pointerLeft ? setup.LeftHand : setup.RightHand) is not { } hand) return false;
+            if (!pointer.pinch)
+                return Near(pointer.surface, hand.tip, out _, out float front) && front <= .02f;
+            if (!hand.pinching) return false;
+            if (pointer.touch) return true;
+            if (!(pointerLeft ? setup.LeftRay : setup.RightRay).HasValue) return false;
+            setup.SelectRay(pointerLeft);
+            return true;
+        }
+
+        Vector3 Drag(ToioMRSetup setup)
+        {
+            // Keep the original contact point attached to the same finger or ray in three dimensions.
+            var target = pointer.touch ? (pointerLeft ? setup.LeftHand : setup.RightHand).Value.tip
+                : setup.Pointer.GetPoint(grabDistance);
             var root = panel.parent;
             var local = grabPoint * MetersPerPixel;
             var direction = Vector3.ProjectOnPlane(target - root.rotation * local - setup.ViewCamera.transform.position, Vector3.up);
@@ -487,8 +531,7 @@ namespace toio.Playground
             center.y = Mathf.Max(.24f, center.y);
             float blend = 1 - Mathf.Exp(-30 * Time.unscaledDeltaTime);
             root.SetPositionAndRotation(Vector3.Lerp(root.position, center, blend), Quaternion.Slerp(root.rotation, yaw, blend));
-            hit = panel.TransformPoint((Vector2)grabPoint);
-            return true;
+            return panel.TransformPoint((Vector2)grabPoint);
         }
 
         bool Highlight(Image image, Color color, bool inside, Vector3 hit)
@@ -522,85 +565,81 @@ namespace toio.Playground
             grip.rectTransform.localScale = Vector3.one;
         }
 
-        public bool Point(ToioMRSetup setup, bool allowAim, out Vector3 hit)
+        public bool Point(ToioMRSetup setup, MatPlacement placement, out Vector3 hit)
         {
             hit = default;
             TouchNormal = default;
-            Engaged = dragging;
-            bool click = setup.Pressed;
-            Vector2 local;
+            Engaged = false;
             if (headset)
             {
                 if (!placed) return false;
-                if (dragging) return Drag(setup, out hit);
-                RectTransform surface;
-                bool pinch = click;
-                var left = Touch(setup.LeftHand, ref leftReady, out var leftPoint, out bool leftTap);
-                var right = Touch(setup.RightHand, ref rightReady, out var rightPoint, out bool rightTap);
-                bool leftPinch = left && setup.LeftHand?.down == true;
-                bool rightPinch = right && setup.RightHand?.down == true;
-                // A resting fingertip must not redirect a deliberate pinch from the other hand.
-                if ((left || right) && (!click || leftTap || rightTap || leftPinch || rightPinch))
+                if (Holding(setup))
                 {
-                    pointerLeft = left && !rightTap && !rightPinch;
-                    surface = pointerLeft ? left : right;
-                    local = pointerLeft ? leftPoint : rightPoint;
-                    TouchNormal = -surface.forward;
-                    click = pointerLeft ? leftTap : rightTap;
-                    pinch = pointerLeft ? leftPinch : rightPinch;
-                    aim = null;
-                }
-                else
-                {
-                    if (!allowAim || !setup.HasPointer || !(surface = Aim(setup, out local)))
-                    {
-                        CancelInteraction();
-                        return false;
-                    }
-                }
-                hit = surface.TransformPoint(local);
-                bool onSurface = Contains(surface, local);
-                Engaged = onSurface && (click || pinch);
-                if (surface == shortcut)
-                {
-                    PointAtShortcuts(local, click, setup.ViewCamera.transform);
-                    return onSurface;
-                }
-                HighlightShortcuts();
-                if (close.gameObject.activeSelf && Highlight(close, Slate, onSurface, hit) && click)
-                {
-                    ShowPanel(false, setup.ViewCamera.transform);
+                    Engaged = true;
+                    hit = dragging ? Drag(setup) : pointer.surface.TransformPoint(pointer.local);
+                    if (pointer.touch) TouchNormal = -pointer.surface.forward;
                     return true;
                 }
-                bool overGrip = GripZone.Contains(local);
-                grip.color = overGrip ? Color.white : RestingGrip;
-                grip.rectTransform.localScale = Vector3.one * (overGrip ? 1.12f : 1);
-                if (overGrip && pinch)
+                dragging = false;
+                var next = PickHand(setup, placement);
+                if (!next.surface || !Contains(next.surface, next.local))
                 {
-                    // Preserve fingertip depth in the window's frame as it turns.
-                    grabPoint = aim.HasValue ? (Vector3)local :
-                        panel.InverseTransformPoint((pointerLeft ? setup.LeftHand : setup.RightHand).Value.tip);
-                    grabDistance = aim.HasValue ? Vector3.Distance(setup.Pointer.origin, hit) : 0;
-                    dragging = true;
-                    grip.color = Mint;
+                    CancelInteraction();
+                    return false;
                 }
+                hit = next.surface.TransformPoint(next.local);
+                if (next.surface == shortcut) PointAtShortcuts(next.local, next.click, setup.ViewCamera.transform);
+                else PointAtWindow(setup, next, hit);
+
+                // A callback can rebuild or hide the window. Consume the press until this hand releases.
+                pointer = next;
+                if (next.touch) TouchNormal = -next.surface.forward;
+                Engaged = next.Pressed;
+                if (Engaged) leftReady = rightReady = null;
+                return true;
             }
-            else
+
+            if (Mouse.current == null) return false;
+            var mouse = Mouse.current.position.ReadValue();
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(shortcut, mouse, null, out var local);
+            if (Contains(shortcut, local))
             {
-                if (Mouse.current == null) return false;
-                var mouse = Mouse.current.position.ReadValue();
-                RectTransformUtility.ScreenPointToLocalPointInRectangle(shortcut, mouse, null, out local);
-                if (Contains(shortcut, local))
-                {
-                    PointAtShortcuts(local, click, setup.ViewCamera.transform);
-                    return true;
-                }
-                HighlightShortcuts();
-                if (!Visible) return false;
-                RectTransformUtility.ScreenPointToLocalPointInRectangle(panel, mouse, null, out local);
+                PointAtShortcuts(local, setup.Pressed, setup.ViewCamera.transform);
+                return true;
             }
-            bool inside = headset ? Contains(panel, local) : panel.rect.Contains(local);
-            var buttonPoint = headset ? hit : panel.TransformPoint(local);
+            HighlightShortcuts();
+            if (!Visible) return false;
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(panel, mouse, null, out local);
+            bool inside = panel.rect.Contains(local);
+            PointAtButtons(panel.TransformPoint(local), inside, setup.Pressed);
+            return inside;
+        }
+
+        void PointAtWindow(ToioMRSetup setup, MenuHit next, Vector3 hit)
+        {
+            HighlightShortcuts();
+            if (close.gameObject.activeSelf && Highlight(close, Slate, true, hit) && next.click)
+            {
+                ShowPanel(false, setup.ViewCamera.transform);
+                return;
+            }
+            bool overGrip = GripZone.Contains(next.local);
+            grip.color = overGrip ? Color.white : RestingGrip;
+            grip.rectTransform.localScale = Vector3.one * (overGrip ? 1.12f : 1);
+            if (overGrip && next.pinch)
+            {
+                // Preserve fingertip depth in the window's frame as it turns.
+                grabPoint = next.touch ? panel.InverseTransformPoint((pointerLeft ? setup.LeftHand : setup.RightHand).Value.tip)
+                    : (Vector3)next.local;
+                grabDistance = next.touch ? 0 : Vector3.Distance(setup.Pointer.origin, hit);
+                dragging = true;
+                grip.color = Mint;
+            }
+            PointAtButtons(hit, true, next.click);
+        }
+
+        void PointAtButtons(Vector3 buttonPoint, bool inside, bool click)
+        {
             Action invoke = null;
             foreach (var (image, color, action) in buttons)
             {
@@ -616,7 +655,6 @@ namespace toio.Playground
                 }
             }
             invoke?.Invoke();
-            return inside;
         }
     }
 }
