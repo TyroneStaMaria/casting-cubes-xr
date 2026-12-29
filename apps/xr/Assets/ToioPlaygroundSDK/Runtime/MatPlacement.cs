@@ -25,7 +25,7 @@ namespace toio.Playground
         readonly ToioBoard board;
         readonly ToioActor[] actors;
         Pose start;
-        Vector3 grab, initialDiagonal, translation, pinOrigin;
+        Vector3 grab, turnAxis, translation, pinOrigin;
         bool grabbedLeft;
         float turnAngle;
         float pinOpenSince;
@@ -38,6 +38,7 @@ namespace toio.Playground
         public bool IsHovered(int corner) => corner == HoveredCorner || corner == secondHover;
         public int OppositeCorner => (HeldCorner + 2) % 4;
         public bool Turning { get; private set; }
+        public bool Dialing => Turning && HeldCorner < 0;
         public bool SettingCenter { get; private set; }
         public bool HoldingPin { get; private set; }
         public Vector3 PinTip { get; private set; }
@@ -184,6 +185,13 @@ namespace toio.Playground
             return true;
         }
 
+        bool StartsDial(ToioMRSetup.HandContact? contact)
+        {
+            if (contact is not { clawDown: true } hand) return false;
+            var local = Local(hand.palm);
+            return local.y >= -.025f && local.y <= .18f && Inside(local);
+        }
+
         public bool Grab(ToioMRSetup setup, out Vector3 hit)
         {
             hit = default;
@@ -194,9 +202,17 @@ namespace toio.Playground
             lastGrabFrame = Time.frameCount;
             bool left = TryPinch(setup.LeftHand, ref leftWindow, out int leftCorner);
             bool right = TryPinch(setup.RightHand, ref rightWindow, out int rightCorner);
-            if (!Dragging)
+            if (!Dragging && !left && !right)
             {
-                if (!left && !right) return false;
+                grabbedLeft = StartsDial(setup.LeftHand);
+                if (!grabbedLeft && !StartsDial(setup.RightHand)) return false;
+                start = Preview;
+                turnAxis = Vector3.ProjectOnPlane((grabbedLeft ? setup.LeftHand : setup.RightHand).Value.palmForward, Vector3.up);
+                turnAngle = 0;
+                Dragging = Turning = true;
+            }
+            else if (!Dragging)
+            {
                 grabbedLeft = left && (leftCorner >= 0 || !right || rightCorner < 0);
                 BeginGrab((grabbedLeft ? setup.LeftHand : setup.RightHand).Value.point,
                           grabbedLeft ? leftCorner : rightCorner);
@@ -204,6 +220,19 @@ namespace toio.Playground
 
             var hand = grabbedLeft ? setup.LeftHand : setup.RightHand;
             var other = grabbedLeft ? setup.RightHand : setup.LeftHand;
+            if (Dialing)
+            {
+                if (hand is not { claw: true } grip)
+                {
+                    Release();
+                    return false;
+                }
+                hit = Project(grip.palm);
+                // Translation of the wrist must not shift the center or the pinned cube.
+                FollowTurn(Vector3.ProjectOnPlane(grip.palmForward, Vector3.up));
+                Turn(turnAngle);
+                return true;
+            }
             if (hand?.pinching != true || (Turning && other?.pinching != true))
             {
                 Release();
@@ -220,10 +249,10 @@ namespace toio.Playground
                     if (grabbedLeft ? right : left)
                     {
                         // Rebase at the displayed pose, including any lag from smoothing.
-                        initialDiagonal = Project(second.point) - hit;
-                        if (initialDiagonal.sqrMagnitude < .01f) return true;
+                        turnAxis = Project(second.point) - hit;
+                        if (turnAxis.sqrMagnitude < .01f) return true;
                         start = Preview;
-                        grab = hit + initialDiagonal * .5f;
+                        grab = hit + turnAxis * .5f;
                         translation = Vector3.zero;
                         turnAngle = 0;
                         Turning = true;
@@ -243,15 +272,12 @@ namespace toio.Playground
             }
 
             var diagonal = Project(other.Value.point) - hit;
-            if (diagonal.sqrMagnitude < initialDiagonal.sqrMagnitude * .25f)
+            if (diagonal.sqrMagnitude < turnAxis.sqrMagnitude * .25f)
             {
                 Release();
                 return false;
             }
-            float blend = 1 - Mathf.Exp(-16 * Time.unscaledDeltaTime);
-            float angle = Vector3.SignedAngle(initialDiagonal, diagonal, Vector3.up);
-            float change = Mathf.DeltaAngle(turnAngle, angle);
-            if (Mathf.Abs(change) > .3f) turnAngle += change * blend;
+            FollowTurn(diagonal);
             if (CubePinned)
                 Turn(turnAngle);
             else
@@ -259,11 +285,20 @@ namespace toio.Playground
                 // Follow the midpoint and heading only. Hand spacing never scales the mat.
                 var offset = hit + diagonal * .5f - grab;
                 if (Vector3.Distance(offset, translation) > .001f)
-                    translation = Vector3.Lerp(translation, offset, blend);
+                    translation = Vector3.Lerp(translation, offset, TurnBlend);
                 var yaw = Quaternion.AngleAxis(turnAngle, Vector3.up);
                 Preview = new Pose(grab + translation + yaw * (start.position - grab), yaw * start.rotation);
             }
             return true;
+        }
+
+        static float TurnBlend => 1 - Mathf.Exp(-16 * Time.unscaledDeltaTime);
+
+        void FollowTurn(Vector3 axis)
+        {
+            float angle = Vector3.SignedAngle(turnAxis, axis, Vector3.up);
+            float change = Mathf.DeltaAngle(turnAngle, angle);
+            if (Mathf.Abs(change) > .3f) turnAngle += change * TurnBlend;
         }
 
         Vector3 Project(Vector3 point) => new Vector3(point.x, Preview.position.y, point.z);

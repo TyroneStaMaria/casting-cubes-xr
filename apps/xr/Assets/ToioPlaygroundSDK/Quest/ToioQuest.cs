@@ -74,7 +74,7 @@ namespace toio.Playground
             if (fist != wasFist && hand.TryGetComponent<SkinnedMeshRenderer>(out var mesh))
                 mesh.SetPropertyBlock(fist ? fistTint : null);
 
-            if (!contact.HasValue || !hand.IsPointerPoseValid) return null;
+            if (contact is not { fist: false, claw: false } || !hand.IsPointerPoseValid) return null;
             var pose = hand.PointerPose;
             return new Ray(pose.position, pose.forward);
         }
@@ -134,25 +134,26 @@ namespace toio.Playground
             bool fist = !lassoPinch && (wasFist ? curled >= 2 && reach < .65f : curled >= 3 && reach < .4f);
             bool pinching = !fist && pinch;
 
-            // A dial grip faces down, with the thumb apart and the outer fingers
-            // spread wider than their knuckles. Relax the grip thresholds while turning.
+            // Enter with a spread, palm-down grip. Keep it through changes in
+            // finger spacing as the wrist turns, until the fingers open.
             var littleTip = Joint(Bone.XRHand_LittleTip, Bone.Hand_PinkyTip);
             float span = Vector3.Dot(tip - littleTip, across.normalized);
-            bool claw = !pinch && !fist && bent >= (wasClaw ? 2 : 3)
-                && Vector3.Dot(palmNormal, Vector3.down) > (wasClaw ? .5f : .65f)
-                && thumbGap > palmLength * (wasClaw ? .4f : .55f)
-                && span > across.magnitude * (wasClaw ? 1f : 1.15f);
+            float palmDown = Vector3.Dot(palmNormal, Vector3.down);
+            bool claw = !pinch && !fist && (wasClaw ? bent >= 2 || curled >= 2
+                : bent >= 3 && palmDown > .65f && thumbGap > palmLength * .55f && span > across.magnitude * 1.15f);
+            bool wasOpen = previous is { pinching: false, fist: false, claw: false };
             return new ToioMRSetup.HandContact
             {
                 point = (tip + thumbTip) * .5f,
                 tip = tip,
                 palm = (wrist + knuckle) * .5f,
-                palmForward = forward,
+                // An edge-on palm gives an unreliable dial angle.
+                palmForward = wasClaw && palmDown < .35f ? previous.Value.palmForward : forward,
                 claw = claw,
-                fingersBent = bent >= 2 || curled >= 2,
+                clawDown = claw && wasOpen,
                 fist = fist,
                 pinching = pinching,
-                down = pinching && previous is { pinching: false, fist: false }
+                down = pinching && wasOpen
             };
         }
     }

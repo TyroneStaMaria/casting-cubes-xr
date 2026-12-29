@@ -10,6 +10,7 @@ namespace toio.Playground
         readonly Material material;
         readonly ToioBoard board;
         readonly LineRenderer beam, cursor, outline, lasso, storyPath;
+        readonly LineRenderer otherBeam, otherCursor;
         readonly LineRenderer[] corners = new LineRenderer[4];
         readonly LineRenderer[] stems = new LineRenderer[4], hoops = new LineRenderer[4];
         readonly LineRenderer pinGrip, pinHoop, pinStem;
@@ -66,6 +67,9 @@ namespace toio.Playground
             pivot = Ring(handles, "Rotation center", .008f, .0025f, Color.white).transform;
             if (ToioMRSetup.OnHeadset)
             {
+                otherBeam = Line(root, "Other hand aim", .001f, PlaygroundPanel.Mint);
+                otherCursor = Ring(root, "Other hand pointer", .005f, .0015f, PlaygroundPanel.Mint);
+                otherBeam.enabled = otherCursor.enabled = false;
                 const float radius = .035f;
                 pinStem = Line(outline.transform, "Center pin", .004f, PlaygroundPanel.Amber);
                 pinStem.positionCount = 2;
@@ -117,8 +121,16 @@ namespace toio.Playground
             return ring;
         }
 
+        static void Aim(LineRenderer line, Vector3 origin, Vector3 hit)
+        {
+            line.useWorldSpace = true;
+            line.positionCount = 2;
+            line.SetPosition(0, origin);
+            line.SetPosition(1, hit);
+        }
+
         public void Pointer(ToioMRSetup setup, Vector3 hit, bool show, bool onBoard, MatPlacement placement,
-                            Vector3 touchNormal = default, bool active = false)
+                            Vector3 touchNormal = default, bool active = false, (Vector3 origin, Vector3 hit)? otherAim = null)
         {
             outline.enabled = setup.IsAligned || placement != null;
             bool moving = ToioMRSetup.OnHeadset && placement is { Dragging: true };
@@ -183,12 +195,19 @@ namespace toio.Playground
                 Tint(cursor, !active ? Color.white : corner >= 0 ? PlaygroundPanel.Mint : PlaygroundPanel.Amber);
                 cursor.transform.localScale = Vector3.one * (active ? .6f : 1);
             }
+            if (ToioMRSetup.OnHeadset)
+            {
+                otherBeam.enabled = otherCursor.enabled = otherAim.HasValue;
+                if (otherAim is { } other)
+                {
+                    Aim(otherBeam, other.origin, other.hit);
+                    var normal = (other.origin - other.hit).normalized;
+                    otherCursor.transform.SetPositionAndRotation(other.hit + normal * .003f,
+                        Quaternion.FromToRotation(Vector3.up, normal));
+                }
+            }
             beam.enabled = setup.HasPointer && ToioMRSetup.OnHeadset && !touching && !(placement != null && onBoard);
-            if (!beam.enabled) return;
-            beam.useWorldSpace = true;
-            beam.positionCount = 2;
-            beam.SetPosition(0, setup.Pointer.origin);
-            beam.SetPosition(1, show ? hit : setup.Pointer.GetPoint(.65f));
+            if (beam.enabled) Aim(beam, setup.Pointer.origin, show ? hit : setup.Pointer.GetPoint(.65f));
         }
 
         public void MarkActor(ToioActor actor)

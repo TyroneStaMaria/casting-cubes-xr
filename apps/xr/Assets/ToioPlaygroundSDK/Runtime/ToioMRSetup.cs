@@ -31,7 +31,7 @@ namespace toio.Playground
         public struct HandContact
         {
             public Vector3 point, tip, palm, palmForward;
-            public bool pinching, down, fist, claw, fingersBent;
+            public bool pinching, down, fist, claw, clawDown;
         }
         [NonSerialized] public HandContact? LeftHand, RightHand;
 

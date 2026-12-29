@@ -78,7 +78,7 @@ namespace toio.Playground
             {
                 panel.Section("01     MOVE THE MAT");
                 panel.Note(ToioMRSetup.OnHeadset
-                    ? "Pinch a floating gold handle to slide the mat. Hold opposite handles to move and turn."
+                    ? "Pinch a gold handle to slide. Make a loose claw over the mat and twist to turn."
                     : "Drag inside to move. Drag a gold corner to rotate. The arrow marks the top edge.");
                 if (ToioMRSetup.OnHeadset)
                 {
@@ -143,7 +143,7 @@ namespace toio.Playground
         void OpenStory()
         {
             if (!Playing) { Notify("Finish replay before starting a story."); return; }
-            if (manager.actors.Length is < 2 or > 6) { Notify("Stories need two to six cube roles."); return; }
+            if (manager.actors.Length == 0) { Notify("Assign a cube to teach a movement."); return; }
             Stop();
             gesture.Deselect();
             editingBlocks = false;
@@ -312,6 +312,7 @@ namespace toio.Playground
                 if (placement.SettingCenter) return placement.HoldingPin
                     ? "Place the pin tip at the mat center. Open your fingers to drop it."
                     : "Pinch the top of the pin and carry it to the center of the mat.";
+                if (placement.Dialing) return "Twist around the white ring. Open your hand to finish.";
                 if (ToioMRSetup.OnHeadset && placement.HeldCorner >= 0)
                 {
                     if (!placement.Turning) return placement.CubePinned
@@ -366,7 +367,10 @@ namespace toio.Playground
                 story.Close();
                 BuildPanel();
             }
-            if (story.Open && !usingMenu && (!overMenu || headset) && story.Point(setup, out var storyHit))
+            // Let both hands arm above the mat. A resting hand must not steal a menu hover.
+            bool pinch = setup.LeftHand?.down == true || setup.RightHand?.down == true;
+            if (story.Open && !usingMenu && (!overMenu || headset) && story.Point(setup, out var storyHit)
+                && (!overMenu || story.Capturing || pinch))
             {
                 if (overMenu) panel.CancelInteraction();
                 ink.Pointer(setup, storyHit, true, true, null, Board.transform.up, story.Capturing);
@@ -398,7 +402,6 @@ namespace toio.Playground
                     return;
                 }
             }
-            bool pinch = setup.LeftHand?.down == true || setup.RightHand?.down == true;
             if (corner > 0 && !usingMenu && (!overMenu || pinch))
             {
                 Measure();
@@ -416,7 +419,7 @@ namespace toio.Playground
                     editingBlocks = false;
                     BuildPanel();
                 }
-                ink.Pointer(setup, hit, true, false, placement, panel.TouchNormal, panel.Engaged);
+                ink.Pointer(setup, hit, true, false, placement, panel.TouchNormal, panel.Engaged, panel.OtherAim);
                 return;
             }
 

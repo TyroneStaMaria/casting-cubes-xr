@@ -41,14 +41,21 @@ namespace toio.Playground
             public bool Pressed => click || pinch;
         }
 
+        struct HandHover
+        {
+            public RectTransform ready;
+            public MenuHit aim;
+        }
+
         bool pointerLeft, dragging, placed;
-        RectTransform leftReady, rightReady;
+        HandHover leftHover, rightHover;
         MenuHit pointer;
         Vector3 grabPoint;
         float grabDistance;
         public bool Visible => panel.gameObject.activeSelf;
         public bool Engaged { get; private set; }
         public Vector3 TouchNormal { get; private set; }
+        public (Vector3 origin, Vector3 hit)? OtherAim { get; private set; }
         float aspect;
         int y;
 
@@ -386,8 +393,9 @@ namespace toio.Playground
         public void CancelInteraction()
         {
             TouchNormal = default;
+            OtherAim = null;
             pointer = default;
-            leftReady = rightReady = null;
+            leftHover = rightHover = default;
             Engaged = dragging = false;
             foreach (var (image, color, _) in buttons) image.color = color;
             HighlightShortcuts();
@@ -459,16 +467,18 @@ namespace toio.Playground
             return surface;
         }
 
-        MenuHit Probe(ToioMRSetup.HandContact? hand, Ray? ray, ref RectTransform ready, MatPlacement placement)
+        MenuHit Probe(ToioMRSetup.HandContact? hand, Ray? ray, ref HandHover hover, MatPlacement placement)
         {
             // Only a fresh pinch can start an interaction, including after tracking returns.
-            if (hand is not { } contact || (contact.pinching && !contact.down))
+            if (hand is not { fist: false, claw: false } contact || (contact.pinching && !contact.down))
             {
-                ready = null;
+                hover = default;
                 return default;
             }
+            var previous = hover.aim;
+            hover.aim = default;
             MenuHit hit = default;
-            hit.surface = Touch(contact, ref ready, out hit.local, out hit.click);
+            hit.surface = Touch(contact, ref hover.ready, out hit.local, out hit.click);
             if (hit.surface) hit.touch = true;
             else
             {
@@ -476,7 +486,10 @@ namespace toio.Playground
                     ? placement.PinNear(hand) : placement.NearHandle(hand))) return default;
                 hit.surface = Aim(ray.Value, out hit.local);
                 if (!hit.surface) return default;
+                if (previous.surface == hit.surface && Vector2.Distance(hit.local, previous.local) < 75)
+                    hit.local = Vector2.Lerp(previous.local, hit.local, 1 - Mathf.Exp(-28 * Time.unscaledDeltaTime));
                 hit.click = contact.down;
+                hover.aim = hit;
             }
             hit.pinch = contact.down;
             return hit;
@@ -484,8 +497,8 @@ namespace toio.Playground
 
         MenuHit PickHand(ToioMRSetup setup, MatPlacement placement)
         {
-            var left = Probe(setup.LeftHand, setup.LeftRay, ref leftReady, placement);
-            var right = Probe(setup.RightHand, setup.RightRay, ref rightReady, placement);
+            var left = Probe(setup.LeftHand, setup.LeftRay, ref leftHover, placement);
+            var right = Probe(setup.RightHand, setup.RightRay, ref rightHover, placement);
             if (!left.surface && !right.surface) return default;
             // An idle menu ray must not swallow a press on the mat.
             if (!left.Pressed && !right.Pressed && setup.Pressed) return default;
@@ -495,13 +508,11 @@ namespace toio.Playground
             else if (left.Pressed != right.Pressed) useLeft = left.Pressed;
             else if (left.touch != right.touch) useLeft = left.touch;
             var hit = useLeft ? left : right;
-            if (!hit.touch)
-            {
-                setup.SelectRay(useLeft);
-                if (useLeft == pointerLeft && !pointer.touch && pointer.surface == hit.surface &&
-                    Vector2.Distance(hit.local, pointer.local) < 75)
-                    hit.local = Vector2.Lerp(pointer.local, hit.local, 1 - Mathf.Exp(-28 * Time.unscaledDeltaTime));
-            }
+            if (!hit.touch) setup.SelectRay(useLeft);
+            // Show both possible targets until one hand presses or starts a drag.
+            var other = useLeft ? right : left;
+            if (!hit.Pressed && other.surface && !other.touch && (useLeft ? setup.RightRay : setup.LeftRay) is { } ray)
+                OtherAim = (ray.origin, other.surface.TransformPoint(other.local));
             pointerLeft = useLeft;
             return hit;
         }
@@ -569,6 +580,7 @@ namespace toio.Playground
         {
             hit = default;
             TouchNormal = default;
+            OtherAim = null;
             Engaged = false;
             if (headset)
             {
@@ -595,7 +607,7 @@ namespace toio.Playground
                 pointer = next;
                 if (next.touch) TouchNormal = -next.surface.forward;
                 Engaged = next.Pressed;
-                if (Engaged) leftReady = rightReady = null;
+                if (Engaged) leftHover = rightHover = default;
                 return true;
             }
 

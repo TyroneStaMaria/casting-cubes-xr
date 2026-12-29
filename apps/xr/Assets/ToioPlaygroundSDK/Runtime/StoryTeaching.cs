@@ -19,6 +19,7 @@ namespace toio.Playground
         float started, heading, bearing, turn;
 
         public bool Active => owner is not null;
+        public bool Turning => Active && turning;
         public StoryMovement Draft { get; private set; }
         public IReadOnlyList<Vector2> Points => points;
 
@@ -73,13 +74,11 @@ namespace toio.Playground
                 point = lastPoint;
                 if (!hand.pinching && !hand.claw && !hand.fist)
                 {
-                    // A narrower grip or a tilted wrist isn't a release.
                     if (turning && !Project(hand.palm, out _))
                     {
                         Cancel("Left the mat. Try again.");
                         return false;
                     }
-                    if (turning && hand.fingersBent) return true;
                     // Opening the hand moves the fingers. Keep the last held sample.
                     Finish();
                     leftReady = left;
@@ -118,7 +117,7 @@ namespace toio.Playground
         bool BeginHand(ToioMRSetup.HandContact? hand, ref bool ready)
         {
             // Require an open hand after a menu action, capture or tracking loss.
-            bool begin = ready && hand is { } h && (h.down || h.claw)
+            bool begin = ready && hand is { } h && (h.down || h.clawDown)
                 && Project(h.claw ? h.palm : h.tip, out _);
             ready = hand is { pinching: false, fist: false, claw: false };
             return begin;
@@ -197,7 +196,7 @@ namespace toio.Playground
 
         static float Angle(Vector2 v) => Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg;
         static int Round(float value) => Mathf.FloorToInt(value + .5f); // Match JS Math.round.
-        int Degrees => ToioMRSetup.OnHeadset && Mathf.Abs(turn) < 5 ? 0 : Round(turn / 5) * 5;
+        public int Degrees => ToioMRSetup.OnHeadset && Mathf.Abs(turn) < 5 ? 0 : Round(turn / 5) * 5;
         bool Moved(int distance) => samples.Exists(p => p.x * p.x + p.y * p.y >= distance * distance);
 
         Vector2 LocalOffset(Vector2 target) => Rotate(new Vector2(forward.x, -forward.y), target - origin);
