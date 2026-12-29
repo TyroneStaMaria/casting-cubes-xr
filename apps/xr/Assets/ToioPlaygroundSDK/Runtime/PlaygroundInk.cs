@@ -16,6 +16,7 @@ namespace toio.Playground
         readonly LineRenderer ghost, nextLeg;
         readonly RectTransform waypointLabels;
         readonly List<RectTransform> labels = new();
+        readonly List<Image> performerNumbers = new();
         readonly LineRenderer otherBeam, otherCursor;
         readonly LineRenderer[] corners = new LineRenderer[4];
         readonly LineRenderer[] stems = new LineRenderer[4], hoops = new LineRenderer[4];
@@ -368,6 +369,28 @@ namespace toio.Playground
             dot.color = PlaygroundPanel.Mint;
             text.text = index.ToString();
             return dot;
+        }
+
+        internal void PerformerNumbers(StoryTrack[] tracks)
+        {
+            int active = 0;
+            if (tracks != null)
+                foreach (var track in tracks) active |= 1 << (track.rover - 1);
+            while (active != 0 && performerNumbers.Count < selections.Count)
+            {
+                var marker = Number(performerNumbers.Count + 1);
+                marker.color = PlaygroundPanel.Amber;
+                performerNumbers.Add(marker);
+            }
+            for (int i = 0; i < performerNumbers.Count; i++)
+            {
+                var marker = performerNumbers[i];
+                var actor = selections[i].actor;
+                marker.gameObject.SetActive((active & (1 << i)) != 0 && actor && actor.IsTracked);
+                if (!marker.gameObject.activeSelf) continue;
+                var p = board.MatToLocal(actor.MatPosition);
+                marker.rectTransform.localPosition = new Vector3(p.x, p.z, -.028f) / waypointLabels.localScale.x;
+            }
         }
 
         void SetLine(LineRenderer line, IReadOnlyList<Vector2> points, Color color)

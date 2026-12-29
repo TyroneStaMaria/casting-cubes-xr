@@ -38,9 +38,12 @@ namespace toio.Playground
         int shownCast;
         Page page;
         readonly (StoryMovement movement, Vector2 position, float heading)[] guides;
-        int movementIndex, placeIndex, nameIndex, textPage;
-        bool placing, readAhead;
+        int movementIndex, placeIndex, nameIndex, readerTurn, textPage;
+        bool placing;
         public bool Open { get; private set; }
+        public bool Reading => Open && page == Page.Performance;
+        // Turn zero is the opening. Only Show cue advances past the completed text.
+        StoryCue Cue => story.Playing ?? (readerTurn == story.Number ? story.Ready : null);
         public bool Capturing => teaching.Gesture.Active;
         public CubeGesture Selection => Open && story.Previewing == null &&
             (page == Page.Teach || (page == Page.Library && !Current.Group)) ? teaching.Gesture : null;
@@ -53,8 +56,8 @@ namespace toio.Playground
         string[] Places => story.Setup.farm ? places : story.Last?.landmarks ?? blank;
         string Role(int i)
         {
-            if (story.Setup.farm) return animals[i];
-            var cast = story.Last?.cast;
+            if (story.Setup.farm && i < animals.Length) return animals[i];
+            var cast = (Cue ?? story.Last)?.cast;
             return cast != null && i < cast.Length && !string.IsNullOrEmpty(cast[i]) ? cast[i] : $"Cube {i + 1}";
         }
 
@@ -100,8 +103,10 @@ namespace toio.Playground
                 teaching.Clear();
                 nameIndex = 0;
             }
-            readAhead = placing = false;
+            placing = false;
+            readerTurn = story.Passages.Count;
             textPage = 0;
+            ink.PerformerNumbers(null);
             ClearGuide();
         }
 
@@ -121,10 +126,11 @@ namespace toio.Playground
 
         public void Tick()
         {
-            if (story.Tick() || (page == Page.Guide && shownCast != PresentCast()))
+            if (story.Tick() || (page == Page.Guide && shownCast != PresentCast())) rebuild();
+            if (Reading)
             {
-                if (story.Ready == null) { readAhead = false; textPage = 0; }
-                rebuild();
+                if (Cue != null) ink.PerformerNumbers(Cue.tracks);
+                return;
             }
             // Keep every guide at its starting pose during physical preview.
             if (story.Previewing != null || Capturing) return;
@@ -197,15 +203,15 @@ namespace toio.Playground
                 if (Current.Group) return $"Preview moves cubes {string.Join(", ", Current.members)} together. Clear their paths first.";
                 return $"Preview moves cube {ids[0]} from its current position. Clear its path first.";
             }
-            if (story.Playing != null) return "Read aloud at your own pace. Stop interrupts the entire turn.";
-            if (story.Finished) return "The end. Start over keeps the layout and movements.";
-            if (story.Loading) return $"Preparing turn {story.Number} in the background...";
-            if (story.Ready != null) return $"Turn {story.Number} ready. Press Next when you want the cubes to move.";
-            return "Prepare the next turn, then press Next when you are ready to speak.";
+            return null;
         }
 
         public void Build()
         {
+            var roles = new string[manager.actors.Length];
+            for (int i = 0; i < roles.Length; i++) roles[i] = Role(i);
+            panel.StoryCast = roles;
+            if (Reading) { Performance(); return; }
             ink.StoryZones(page is Page.Teach or Page.Library ? null : Zones.ConvertAll(z => z.Bounds));
             if (story.Previewing is { } preview)
             {
@@ -216,7 +222,6 @@ namespace toio.Playground
             }
             switch (page)
             {
-                case Page.Performance: Performance(); break;
                 case Page.Setup: Setup(); break;
                 case Page.Guide: Guide(); break;
                 case Page.Library: Movements(); break;
@@ -226,49 +231,98 @@ namespace toio.Playground
 
         void Performance()
         {
-            var cue = story.Playing ?? (readAhead ? story.Ready : story.Last) ?? story.Ready;
-            if (cue == null) panel.Section("OPENING");
-            else
-            {
-                string cast = string.Join(" + ", Array.ConvertAll(cue.tracks, t => cue.cast[t.rover - 1]));
-                if (cast.Length > 24) cast = $"{cue.cast[cue.tracks[0].rover - 1]} + {cue.tracks.Length - 1} others";
-                panel.Section($"{(cue == story.Ready ? "UP NEXT" : "TURN")} {cue.number} / {StoryDirector.Turns}    {cast}");
-            }
-            panel.Passage(cue?.narration ?? story.Setup.story, textPage, n => { textPage = n; rebuild(); });
+            var cue = Cue;
+            // A stopped or invalidated turn has no passage. Background replies
+            // leave both the selected passage and its current text page alone.
+            int latest = story.Passages.Count;
+            if (cue == null && readerTurn > latest) { readerTurn = latest; textPage = 0; }
+            PerformanceMap(cue);
 
-            bool moving = story.Playing != null;
-            if (story.Finished) panel.Row(("Start over", () => { story.Reset(); Show(Page.Performance); }, Mint));
+            void Read(int turn) { readerTurn = turn; textPage = 0; rebuild(); }
+            void Halt() { Stop("Stopped. Prepare again when ready."); rebuild(); }
+            void Prepare() { story.Prepare(); rebuild(); }
+            void Next() { story.Next(); rebuild(); }
+            void Restart() { story.Reset(); Show(Page.Performance); }
+
+            string progress = readerTurn == 0 ? "Opening" : $"Turn {readerTurn} of {StoryDirector.Turns}";
+            void Display(string title, string passage, (string, Action) left, (string, Action) middle,
+                (string, Action) right, bool highlight = false) =>
+                panel.ReaderPage(title, progress, passage.Replace("” “", "”\n“"), left, middle, right,
+                    highlight, textPage, n => { textPage = n; rebuild(); });
+
+            (string, Action) stop = ("Stop", Halt);
+            if (cue != null)
+            {
+                string cast = string.Join(" + ", Array.ConvertAll(cue.tracks, t => $"#{t.rover} {Role(t.rover - 1)}"));
+                if (cast.Length > 32) cast = string.Join(" + ", Array.ConvertAll(cue.tracks, t => $"#{t.rover}"));
+                // Keep Next away from Show cue so a double tap cannot start the robots.
+                if (story.Playing != null)
+                    Display($"Moving   ·   {cast}", cue.narration, stop, default, ("Performing...", null), true);
+                else
+                    Display($"Next moves {cast}", cue.narration, stop, ("Next", Next), ("Reread", () => Read(latest)), true);
+                return;
+            }
+
+            string text = readerTurn == 0 ? story.Setup.story : story.Passages[readerTurn - 1];
+            (string, Action) left = story.Loading || story.Ready != null ? stop : ("Setup", () => Show(Page.Setup));
+            (string, Action) earlier = readerTurn > 0 ? ("Earlier", () => Read(readerTurn - 1)) : default;
+            if (readerTurn < latest)
+                Display("Earlier passage", text, left, earlier, ("Latest passage", () => Read(latest)));
+            else if (story.Finished)
+                Display("The end", text, left, earlier, ("Start over", Restart));
             else
             {
-                bool busy = moving || story.Loading;
-                string button = moving ? "Performing" : story.Loading ? "Preparing..." : story.Ready != null ? "Next" : "Prepare";
-                panel.Row((button, busy ? null : () =>
-                {
-                    readAhead = false;
-                    textPage = 0;
-                    if (story.Ready != null) story.Next();
-                    else story.Prepare();
-                    rebuild();
-                }, busy ? default : Mint), ("Stop", () => { Stop("Stopped. Prepare again when ready."); rebuild(); }, Amber));
+                string title = story.Setup.farm ? "Farm fable" : "Custom story";
+                (string, Action) action = story.Loading ? ("Preparing...", null)
+                    : story.Ready != null ? ("Show cue", () => Read(story.Number)) : ("Prepare", Prepare);
+                Display(story.Message ?? title, text, left, earlier, action, story.Message != null);
             }
-            panel.Row(("Cast & map", moving ? null : () => Show(Page.Guide), default),
-                ("Movements", moving ? null : () => Show(Page.Library), default),
-                ("Setup", moving ? null : () => Show(Page.Setup), default));
-            panel.Row((readAhead ? "Current line" : "Read next", story.Ready != null && story.Last != null
-                    ? () => { readAhead = !readAhead; textPage = 0; rebuild(); } : null, default),
-                ("Back to cubes", BackToCubes, default));
+        }
+
+        void PerformanceMap(StoryCue cue)
+        {
+            // Landmarks can be placed in any order and some may be absent.
+            var bounds = new Rect[4];
+            foreach (var zone in Zones) bounds[zone.id] = zone.Bounds;
+            int goal = -1;
+            if (cue != null)
+            {
+                var end = cue.tracks[0].path[^1];
+                goal = story.Goal >= 0 ? story.Goal : Zones.Find(z => z.Contains(new Vector2(end.x, end.y)))?.id ?? -1;
+            }
+            ink.StoryZones(bounds, cue?.landmarks ?? Places, goal);
+            ink.PerformerNumbers(cue?.tracks);
+            if (cue == null) { ink.StoryPath(null, Mint); return; }
+            var line = new List<Vector2>();
+            for (int i = 0; i < cue.tracks.Length; i++)
+            {
+                var path = cue.tracks[i].path;
+                line.Clear();
+                foreach (var pose in path)
+                {
+                    var point = new Vector2(pose.x, pose.y);
+                    if (line.Count == 0 || point != line[^1]) line.Add(point);
+                }
+                // A turn in place has only one position. Show the same arc as in teaching.
+                if (line.Count == 1)
+                    StoryTeaching.DrawTurn(line, line[0], path[0].heading, Mathf.RoundToInt(path[^1].heading - path[0].heading));
+                ink.StoryPath(line, Mint, index: i);
+            }
         }
 
         void Setup()
         {
             panel.Section("STORY SETUP");
             panel.Note($"{(story.Setup.farm ? "Farm fable" : "Custom story")}   /   {Library.Count} movements\n{Zones.Count} landmarks   /   {story.Number - 1} turns played");
+            panel.Row(("Cast & map", story.Loading ? null : () => Show(Page.Guide), default),
+                ("Movements", story.Loading ? null : () => Show(Page.Library), default));
             panel.Row(("Start over", story.Loading ? null : () => { story.Reset(); Show(Page.Performance); }, default));
             panel.Section("CHANGE STORY");
             panel.Note("Keep your moves. Load a shared story and add new moves by name, or return to the farm.");
             panel.Row(("Load browser", story.Loading ? null : () => { story.LoadSetup(); rebuild(); }, Mint),
                 ("Farm fable", story.Loading ? null : () => { story.Reset(StorySetup.Farm()); Show(Page.Performance); }, default));
-            panel.Row((story.Loading ? "Cancel" : "Back", () => Show(Page.Performance), default));
+            panel.Row(("Exit story", BackToCubes, default),
+                (story.Loading ? "Cancel" : "Back", () => Show(Page.Performance), Mint));
         }
 
         void Preview(StoryMovement movement)

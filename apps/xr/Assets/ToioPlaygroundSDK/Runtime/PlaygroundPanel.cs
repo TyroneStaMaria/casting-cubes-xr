@@ -328,11 +328,11 @@ namespace toio.Playground
             y += 70;
         }
 
-        void ReaderButton((string label, Action action) item, int x, int width, bool primary = false)
+        void ReaderButton((string label, Action action) item, int x, int width, bool primary = false, int top = -1)
         {
             var (label, action) = item;
             if (label == null) return;
-            var rect = Element(label, reader, x, reader.sizeDelta.y - 76, width, 60);
+            var rect = Element(label, reader, x, top < 0 ? reader.sizeDelta.y - 76 : top, width, 60);
             bool stop = label == "Stop";
             var bg = Rounded(rect, stop ? new Color32(71, 56, 51, 255) : primary && action != null ? Mint : Slate, 15);
             var color = stop ? Amber : action == null ? Subtle : primary ? Ink : Color.white;
@@ -343,7 +343,8 @@ namespace toio.Playground
         }
 
         public void ReaderPage(string title, string progress, string passage,
-            (string, Action) left, (string, Action) middle, (string, Action) right, bool warning = false)
+            (string, Action) left, (string label, Action action) middle, (string, Action) right, bool warning = false,
+            int page = 0, Action<int> showPage = null)
         {
             reader.sizeDelta = new Vector2(ReaderWidth, ReaderHeight);
             var heading = Label(title, reader, Padding, 10, 456, 38, 21, warning ? Amber : Mint, true);
@@ -353,12 +354,21 @@ namespace toio.Playground
             Label(progress, reader, 480, 10, 156, 38, 19, Subtle, true).alignment = TextAnchor.MiddleRight;
             var body = Label(passage, reader, Padding, 48, ReaderWidth - 2 * Padding, 136, 24, Color.white);
             body.lineSpacing = 1.08f;
-            body.resizeTextForBestFit = true;
-            body.resizeTextMinSize = 18;
-            body.resizeTextMaxSize = 24;
+            if (showPage == null)
+            {
+                body.resizeTextForBestFit = true;
+                body.resizeTextMinSize = 18;
+                body.resizeTextMaxSize = 24;
+            }
+            else if (body.preferredHeight > 136)
+            {
+                body.fontSize = 21;
+                if (body.preferredHeight > 136) Paginate(body, heading, page, showPage);
+            }
             ReaderButton(left, Padding, 136);
-            ReaderButton(middle, 180, 162);
-            ReaderButton(right, 434, 202, true);
+            bool perform = middle.label == "Next";
+            ReaderButton(middle, 180, 162, perform);
+            ReaderButton(right, 434, 202, !perform);
         }
 
         public void ReaderCue(Action stop, Action reread)
@@ -374,19 +384,12 @@ namespace toio.Playground
             if (reread != null) ReaderButton(("Reread", reread), 500, 136);
         }
 
-        // Reserve the same space for every passage so Next and Stop stay put.
-        // Long dialogue gets pages at reading size, including long custom openings.
-        public void Passage(string value, int page, Action<int> showPage)
+        // Keep text navigation separate from the fixed row of performance controls.
+        void Paginate(Text label, Text heading, int page, Action<int> showPage)
         {
-            var label = Label(value, content, Padding, y, Width - 2 * Padding, 238, 19, Color.white);
+            string value = label.text;
             label.alignment = TextAnchor.UpperLeft;
-            if (label.preferredHeight <= 238)
-            {
-                y += 246;
-                return;
-            }
-
-            label.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 175);
+            label.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 504);
             var pages = new List<string>();
             while (value.Length > 0)
             {
@@ -395,10 +398,10 @@ namespace toio.Playground
                 {
                     int mid = (low + high + 1) / 2;
                     label.text = value.Substring(0, mid);
-                    if (label.preferredHeight <= 175) low = mid;
+                    if (label.preferredHeight <= label.rectTransform.rect.height) low = mid;
                     else high = mid - 1;
                 }
-                int space = low < value.Length ? value.LastIndexOf(' ', low) : -1;
+                int space = low < value.Length ? value.LastIndexOfAny(new[] { ' ', '\n' }, low) : -1;
                 if (space > low / 2) low = space;
                 if (low > 1 && char.IsHighSurrogate(value[low - 1])) low--;
                 pages.Add(value.Substring(0, low));
@@ -406,10 +409,9 @@ namespace toio.Playground
             }
             page = Mathf.Clamp(page, 0, pages.Count - 1);
             label.text = pages[page];
-            y += 183;
-            Row(("Prev text", page > 0 ? () => showPage(page - 1) : null, default),
-                ($"{page + 1} / {pages.Count}", null, default),
-                ("More text", page + 1 < pages.Count ? () => showPage(page + 1) : null, default));
+            heading.text += $"    ·    Page {page + 1}/{pages.Count}";
+            ReaderButton(("Prev", page > 0 ? () => showPage(page - 1) : null), 548, 88, top: 48);
+            ReaderButton(("More", page + 1 < pages.Count ? () => showPage(page + 1) : null), 548, 88, top: 124);
         }
 
         public void Row(params (string label, Action action, Color accent)[] items)

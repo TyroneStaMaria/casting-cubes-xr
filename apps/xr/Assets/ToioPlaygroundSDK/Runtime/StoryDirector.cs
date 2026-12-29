@@ -23,6 +23,7 @@ namespace toio.Playground
         public StoryCue Ready { get; private set; }
         public StoryCue Playing { get; private set; }
         public StoryMovement Previewing { get; private set; }
+        public readonly List<string> Passages = new();
         public readonly List<int> Performers = new();
         public int Goal = -1;
         public string Message { get; private set; }
@@ -64,6 +65,7 @@ namespace toio.Playground
                 Setup = setup;
             }
             Last = null;
+            Passages.Clear();
             Performers.Clear();
             Goal = -1;
         }
@@ -184,6 +186,7 @@ namespace toio.Playground
                 else if (playback.Tick(out string error))
                 {
                     Last = Playing;
+                    Passages.Add(Last.narration);
                     Playing = null;
                     starts = null;
                     Performers.Clear();
@@ -236,7 +239,8 @@ namespace toio.Playground
                         string.IsNullOrEmpty(Ready.session) || Ready.cast == null ||
                         Array.Exists(starts, s => s != null && (s.id > Ready.cast.Length || string.IsNullOrWhiteSpace(Ready.cast[s.id - 1]))) ||
                         Ready.landmarks?.Length != 4 || Ready.tracks == null || Ready.tracks.Length == 0 ||
-                        Array.Exists(Ready.tracks, t => t == null || t.rover < 1 || t.rover > starts.Length || starts[t.rover - 1] == null))
+                        Array.Exists(Ready.tracks, t => t == null || t.rover < 1 || t.rover > starts.Length ||
+                            starts[t.rover - 1] == null || t.path is not { Length: > 0 } || Array.Exists(t.path, p => p == null)))
                         Stop("Invalid cue. Prepare this turn again.");
                 }
             }

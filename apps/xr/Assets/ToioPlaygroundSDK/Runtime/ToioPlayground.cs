@@ -75,7 +75,7 @@ namespace toio.Playground
             if (!Playing) editingBlocks = false;
             if (!Playing && story.Open) story.Close();
             if (!Playing || editingBlocks) gesture.Cancel();
-            panel.Reset(directed.Open);
+            panel.Reset(directed.Open || human.Reading);
             if (placement is { SettingCenter: true })
             {
                 panel.Section("01     PICK UP THE PIN");
