@@ -64,8 +64,9 @@ namespace toio.Playground
 
         public void Stop(string reason = null)
         {
-            story.Stop(reason);
-            teaching.Clear();
+            bool keepDraft = Open && story.Previewing != null;
+            story.Stop(keepDraft ? null : reason);
+            if (!keepDraft) teaching.Clear();
             readAhead = placing = false;
             textPage = 0;
             ink.StoryPath(null, Mint);
@@ -94,8 +95,13 @@ namespace toio.Playground
             if (page == Page.Guide) return placing
                 ? ToioMRSetup.OnHeadset ? "Pinch just above the mat to place the outline." : "Click the mat to place the outline."
                 : "Choose performers or leave on Auto. A target applies to the next turn only.";
-            if (page == Page.Library || page == Page.Teach)
-                return !Teacher.IsTracked ? "Check the selected cube on the mat." : "Teaching and previews only draw guides. Cubes stay still.";
+            if (story.Previewing != null) return "Keep the mat clear. Stop preview leaves the cube where it stops.";
+            if (page is Page.Library or Page.Teach)
+            {
+                if (!Teacher || !Teacher.IsTracked) return $"Place cube {actorIndex + 1} on the mat.";
+                if (page == Page.Teach && teaching.Draft == null) return "The cube stays still while you teach. Save a move to use it in the story.";
+                return $"Preview moves cube {actorIndex + 1} from its current position. Clear its path first.";
+            }
             if (story.Playing != null) return "Read aloud at your own pace. Stop interrupts the entire turn.";
             if (story.Finished) return "The end. Start over keeps the layout and movements.";
             if (story.Loading) return $"Preparing turn {story.Number} in the background...";
@@ -106,6 +112,13 @@ namespace toio.Playground
         public void Build()
         {
             ink.StoryZones(page is Page.Teach or Page.Library ? null : Zones.ConvertAll(z => z.Bounds));
+            if (story.Previewing is { } preview)
+            {
+                panel.Section($"PREVIEWING    /    CUBE {actorIndex + 1}");
+                panel.Note(preview.name + "\n" + preview.Description);
+                panel.Row(("Stop preview", () => { Stop(); rebuild(); }, Amber));
+                return;
+            }
             switch (page)
             {
                 case Page.Performance: Performance(); break;
@@ -166,7 +179,20 @@ namespace toio.Playground
         void ChangeActor()
         {
             actorIndex = (actorIndex + 1) % manager.actors.Length;
-            Show(page);
+            story.Stop();
+            rebuild();
+        }
+
+        void GuideMovement(StoryMovement movement)
+        {
+            ink.StoryPath(Teacher && Teacher.IsTracked ? StoryTeaching.Trace(Teacher, movement) : null, Mint);
+        }
+
+        void Preview(StoryMovement movement)
+        {
+            story.Preview(actorIndex, movement);
+            if (story.Previewing != null) GuideMovement(movement);
+            rebuild();
         }
 
         void Movements()
@@ -174,6 +200,7 @@ namespace toio.Playground
             movementIndex = Mathf.Clamp(movementIndex, 0, Library.Count - 1);
             var movement = Library[movementIndex];
             bool full = Library.Count == StorySetup.MaxMovements;
+            GuideMovement(movement);
             panel.Section($"MOVEMENTS    {Library.Count} / {StorySetup.MaxMovements}");
             panel.Note(movement.name + "\n" + movement.Description);
             void Select(int step)
@@ -184,11 +211,7 @@ namespace toio.Playground
             if (Library.Count > 1)
                 panel.Row(("Previous", () => Select(-1), default), ($"{movementIndex + 1} / {Library.Count}", null, default),
                     ("Next", () => Select(1), default));
-            panel.Row(($"Cube {actorIndex + 1}", ChangeActor, default), ("Preview", () =>
-            {
-                if (Teacher.IsTracked) ink.StoryPath(StoryTeaching.Trace(Teacher, movement), Mint);
-                else notify("Place this cube on the mat first.");
-            }, default));
+            panel.Row(($"Cube {actorIndex + 1}", ChangeActor, default), ("Preview", () => Preview(movement), default));
             panel.Row((full ? "Library full" : "Teach another", full ? null : () => Show(Page.Teach), default),
                 ("Remove", () => { Library.RemoveAt(movementIndex); Show(Page.Library); }, default));
             panel.Row(("Back to cubes", BackToCubes, default),
@@ -215,9 +238,11 @@ namespace toio.Playground
             panel.Row(($"Cube {actorIndex + 1}", ChangeActor, default), ("Clear", () => Show(Page.Teach), default));
             if (draft != null)
             {
+                GuideMovement(draft);
                 draft.name = MovementName(draft);
                 panel.Note(draft.name + "\n" + draft.Description);
-                panel.Row(("Another name", () => { nameIndex++; rebuild(); }, default));
+                panel.Row(("Another name", () => { nameIndex++; rebuild(); }, default),
+                    ("Preview", () => Preview(draft), default));
             }
             else panel.Note(ToioMRSetup.OnHeadset ? "Hold still to add a pause. Open your hand to finish, then save your movement."
                 : "Hold still to add a pause. Release the mouse to finish, then save your movement.");
@@ -282,12 +307,13 @@ namespace toio.Playground
         public bool Point(ToioMRSetup setup, out Vector3 hit)
         {
             hit = default;
+            if (story.Previewing != null) return false;
             if (page == Page.Teach)
             {
                 var draft = teaching.Draft;
                 bool used = teaching.Update(setup, Teacher, out hit);
-                ink.StoryPath(teaching.Points, Mint);
-                if (draft != teaching.Draft) { nameIndex = 0; rebuild(); }
+                if (teaching.Draft == null) ink.StoryPath(teaching.Points, Mint);
+                if (draft != teaching.Draft) { story.Stop(); nameIndex = 0; rebuild(); }
                 return used;
             }
             if (!placing) return false;

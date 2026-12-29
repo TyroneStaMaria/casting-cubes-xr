@@ -5,8 +5,8 @@ using UnityEngine.Networking;
 
 namespace toio.Playground
 {
-    // Preparing a cue never gives the server control of the motors. Only Next can
-    // start a checked route, and only a successful arrival advances the session.
+    // Only Next starts a story turn. Local previews use the same motion checks
+    // and never commit a cue or prepare a new one.
     internal sealed class StoryDirector
     {
         const string EmptySession = "{\"history\":[],\"characters\":[]}";
@@ -21,6 +21,7 @@ namespace toio.Playground
         public StoryCue Last { get; private set; }
         public StoryCue Ready { get; private set; }
         public StoryCue Playing { get; private set; }
+        public StoryMovement Previewing { get; private set; }
         public readonly List<int> Performers = new();
         public int Goal = -1;
         public string Message { get; private set; }
@@ -42,6 +43,7 @@ namespace toio.Playground
             request = null;
             playback.Stop();
             Playing = Ready = null;
+            Previewing = null;
             starts = null;
             Message = reason;
         }
@@ -67,7 +69,7 @@ namespace toio.Playground
 
         public void LoadSetup()
         {
-            if (Loading || Playing != null) return;
+            if (Loading || playback.Active) return;
             Stop();
             Send(null);
         }
@@ -77,7 +79,7 @@ namespace toio.Playground
 
         public void Prepare()
         {
-            if (Loading || Playing != null || Ready != null || Finished) return;
+            if (Loading || playback.Active || Ready != null || Finished) return;
             if (Setup.library.Count == 0) { Stop("Teach and save a movement first."); return; }
             if (manager.board.PlayableRect != new RectInt(120, 164, 260, 172))
             {
@@ -134,7 +136,7 @@ namespace toio.Playground
 
         public void Next()
         {
-            if (Ready == null || Playing != null || Loading) return;
+            if (Ready == null || playback.Active || Loading) return;
             if (!Unchanged()) { Stop("A cube moved. Prepare this turn again."); return; }
             if (!playback.Begin(Ready.tracks, out string error)) { Stop(error); return; }
             Playing = Ready;
@@ -143,9 +145,22 @@ namespace toio.Playground
             Message = null;
         }
 
+        public void Preview(int actorIndex, StoryMovement movement)
+        {
+            if (Loading || playback.Active || Ready != null) return;
+            if (playback.BeginPreview(actorIndex, movement, out string error)) Previewing = movement;
+            Message = error;
+        }
+
         // Refresh the panel when a cue, request or movement changes state.
         public bool Tick()
         {
+            if (Previewing != null)
+            {
+                if (!playback.Tick(out string error) && error == null) return false;
+                Stop(error);
+                return true;
+            }
             if (Playing != null)
             {
                 if (!Array.TrueForAll(manager.actors, a => a && a.CanMove))
