@@ -315,7 +315,7 @@ namespace toio.Playground
             ProcessPointer();
             setup.SweepUsesLeftHand = story.Selection?.SweepUsesLeftHand;
             ink.Destination(story.Selection ?? gesture, Playing && (!story.Open || story.Selection != null),
-                directed.Requested, directed.Destination, manual);
+                directed.Open ? directed.Playback : manual);
             if (Time.unscaledTime >= nextStatus)
             {
                 nextStatus = Time.unscaledTime + .1f;

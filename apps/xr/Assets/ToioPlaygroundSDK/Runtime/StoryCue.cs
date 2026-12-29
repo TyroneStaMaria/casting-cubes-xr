@@ -107,21 +107,22 @@ namespace toio.Playground
     {
         public StoryRover[] rovers, arrival;
         public string session;
+        public bool ensemble;
     }
 
     [Serializable]
     internal sealed class StoryDirection
     {
         [Serializable]
-        public sealed class SuggestedSpot
+        public sealed class Performer
         {
-            public int x, y;
-            public UnityEngine.Vector2 Position => new(x, y);
+            public int rover, goal;
+            public UnityEngine.Vector2 spot;
         }
 
-        public int number, total, rover, goal;
-        public SuggestedSpot spot;
-        public string direction, narration, session;
+        public int number, total;
+        public Performer[] performers;
+        public string narration, session;
         public string[] cast, landmarks;
         public StoryZone[] zones;
     }

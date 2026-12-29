@@ -21,7 +21,6 @@ namespace toio.Playground
         public readonly List<Vector2> Lasso = new();
         public readonly Dictionary<ToioActor, Vector2> Selected = new();
         public DragRoute Route { get; set; }
-        public StoryZone Goal { get; set; }
         public event Action SelectionChanged;
         public bool LassoOnly { get; set; }
         public bool Blocked { get; set; }
@@ -323,11 +322,7 @@ namespace toio.Playground
                     Blocked = false;
                     Route.Points.Clear();
                     if (!HasDrag) return;
-                    StoryZone zone = null;
-                    if (Goal != null)
-                        foreach (var start in Selected.Values)
-                            if (Goal.Contains(start + Offset)) zone = Goal;
-                    Blocked = !Route.Plan(Selected, Offset, zone);
+                    Blocked = !Route.Plan(Selected, Offset);
                 }
                 return;
             }

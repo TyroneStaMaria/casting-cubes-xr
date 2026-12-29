@@ -280,7 +280,7 @@ function storySoFar(request: StoryRequest) {
 
 // “Your turn,” she said and “Your turn.” convey the same line. Only the
 // actual words from the passage may be remembered by the listener.
-function spokenLine(passage: string, words: string) {
+export function spokenLine(passage: string, words: string) {
   const spoken = words.trim().replace(/^[“"]|[”"]$/g, "")
   if (!spoken) return
   const start = passage.replaceAll("’", "'").indexOf(spoken.replaceAll("’", "'"))
@@ -510,6 +510,11 @@ function ask<T>(run: (openai: OpenAI, signal: AbortSignal) => Promise<T>, fallba
 export function nextBeat(request: StoryRequest, options: DirectionOptions = {}) {
   const turn = request.beatNumber ?? request.history.length + 1
   return ask((openai, signal) => direct(openai, request, signal, options),
+    `Couldn’t generate turn ${turn}. Try again from the same point.`)
+}
+
+export function askXr<T>(turn: number, run: (calls: ReturnType<typeof storyCalls>) => Promise<T>) {
+  return ask((openai, signal) => run(storyCalls(openai, xrModel, signal, turn)),
     `Couldn’t generate turn ${turn}. Try again from the same point.`)
 }
 
