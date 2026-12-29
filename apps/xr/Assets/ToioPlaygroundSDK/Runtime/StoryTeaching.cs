@@ -71,26 +71,33 @@ namespace toio.Playground
                 }
                 var hand = contact.Value;
                 point = lastPoint;
-                if (!hand.pinching && !hand.fist)
+                if (!hand.pinching && !hand.claw && !hand.fist)
                 {
-                    // Opening the hand moves the fingertip. Keep the last held position.
+                    // A narrower grip or a tilted wrist isn't a release.
+                    if (turning && !Project(hand.palm, out _))
+                    {
+                        Cancel("Left the mat. Try again.");
+                        return false;
+                    }
+                    if (turning && hand.fingersBent) return true;
+                    // Opening the hand moves the fingers. Keep the last held sample.
                     Finish();
                     leftReady = left;
                     rightReady = !left;
                     return true;
                 }
-                if (Active && turning != hand.fist)
+                if (hand.fist || (Active && turning != hand.claw))
                 {
-                    // A fist can briefly register as a pinch while closing or opening.
-                    if (turning) return true;
-                    if (Time.unscaledTime - started > .2f || Moved(10))
-                    {
-                        Cancel("Gesture changed. Open your hand and try again.");
-                        return true;
-                    }
-                    Clear();
+                    Cancel("Gesture changed. Open your hand and try again.");
+                    return true;
                 }
-                return Record(actor, hand.fist ? hand.palm : hand.tip, hand.fist, true, out point);
+                if (hand.claw)
+                {
+                    // Mat +Y is local -Z. A clockwise wrist turn increases the cube heading.
+                    var axis = board.transform.InverseTransformDirection(hand.palmForward);
+                    return Record(actor, hand.palm, true, true, out point, Angle(new Vector2(axis.x, -axis.z)));
+                }
+                return Record(actor, hand.tip, false, true, out point);
             }
 
             if (!setup.HasPointer || Mouse.current == null)
@@ -111,16 +118,16 @@ namespace toio.Playground
         bool BeginHand(ToioMRSetup.HandContact? hand, ref bool ready)
         {
             // Require an open hand after a menu action, capture or tracking loss.
-            bool begin = ready && hand is { } h && (h.down || h.fist)
-                && Project(h.fist ? h.palm : h.tip, out _);
-            ready = hand is { pinching: false, fist: false };
+            bool begin = ready && hand is { } h && (h.down || h.claw)
+                && Project(h.claw ? h.palm : h.tip, out _);
+            ready = hand is { pinching: false, fist: false, claw: false };
             return begin;
         }
 
         bool Hover(ToioMRSetup.HandContact? hand, out Vector3 point)
         {
             point = default;
-            return hand is { pinching: false, fist: false } h && Project(h.tip, out point);
+            return hand is { pinching: false, fist: false, claw: false } h && Project(h.tip, out point);
         }
 
         bool Project(Vector3 input, out Vector3 point)
@@ -132,7 +139,7 @@ namespace toio.Playground
                 Mathf.Abs(local.x) <= half.x && Mathf.Abs(local.z) <= half.y;
         }
 
-        bool Record(ToioActor actor, Vector3 input, bool arc, bool held, out Vector3 point)
+        bool Record(ToioActor actor, Vector3 input, bool rotate, bool held, out Vector3 point, float? dial = null)
         {
             if (!Project(input, out point))
             {
@@ -143,22 +150,22 @@ namespace toio.Playground
             var dots = board.WorldToMat(input);
             if (!Active)
             {
-                if (!arc && !board.TryGetMatTarget(actor.MatPosition, out _))
+                if (!rotate && !board.TryGetMatTarget(actor.MatPosition, out _))
                 {
                     notify("Move the cube inside the playable area first.");
                     return true;
                 }
                 Clear();
                 owner = actor;
-                turning = arc;
+                turning = rotate;
                 origin = actor.MatPosition;
                 heading = actor.Heading;
                 forward = Direction(heading);
                 anchor = dots;
                 started = Time.unscaledTime;
-                bearing = Angle(dots - origin);
+                bearing = dial ?? Angle(dots - origin);
                 turn = 0;
-                if (!arc)
+                if (!rotate)
                 {
                     samples.Add(new StorySample());
                     points.Add(origin);
@@ -167,12 +174,12 @@ namespace toio.Playground
             if (turning)
             {
                 var radius = dots - origin;
-                if (radius.magnitude < 16)
+                if (!dial.HasValue && radius.magnitude < 16)
                 {
                     Cancel("Trace an arc around the cube, clear of its center.");
                     return true;
                 }
-                float angle = Angle(radius);
+                float angle = dial ?? Angle(radius);
                 turn = Mathf.Clamp(turn + Mathf.DeltaAngle(bearing, angle), -360, 360);
                 bearing = angle;
                 DrawTurn(points, origin, heading, Degrees);
@@ -190,7 +197,7 @@ namespace toio.Playground
 
         static float Angle(Vector2 v) => Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg;
         static int Round(float value) => Mathf.FloorToInt(value + .5f); // Match JS Math.round.
-        int Degrees => Round(turn / 5) * 5;
+        int Degrees => ToioMRSetup.OnHeadset && Mathf.Abs(turn) < 5 ? 0 : Round(turn / 5) * 5;
         bool Moved(int distance) => samples.Exists(p => p.x * p.x + p.y * p.y >= distance * distance);
 
         Vector2 LocalOffset(Vector2 target) => Rotate(new Vector2(forward.x, -forward.y), target - origin);
@@ -237,7 +244,8 @@ namespace toio.Playground
                 Draft = new StoryMovement { kind = "path", samples = Simplify() };
                 DrawPath(points, origin, forward, Draft.samples);
             }
-            else Cancel(turning ? "Trace a wider arc." : "Draw a longer path.");
+            else if (!turning) Cancel("Draw a longer path.");
+            else Cancel(ToioMRSetup.OnHeadset ? "Turn your wrist a little farther." : "Trace a wider arc.");
         }
 
         static Vector2 Offset(StorySample p) => new(p.x, p.y);
