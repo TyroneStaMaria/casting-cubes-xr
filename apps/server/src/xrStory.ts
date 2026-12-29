@@ -1,5 +1,6 @@
 import { farmAnimals, farmGate, farmLandmarks, storyTurns, type XrRequest, type XrSetup } from "@casting-cubes/contracts"
 import { overlaps } from "@casting-cubes/story/landmarks"
+import { simplify } from "@casting-cubes/story/motion"
 import { planTurn } from "@casting-cubes/story/planTurn"
 import { inside, occupied, positionZone, type Rover } from "@casting-cubes/story/simulation"
 import { commitTurn } from "@casting-cubes/story/storyMemory"
@@ -50,7 +51,11 @@ export function prepareXr({ setup, session, rovers, performers, goal }: XrReques
     if (goal !== -1 && !setup.zones.some(z => z.id === goal)) return yield* fail("Choose a placed landmark.")
     const { payload, resolve } = planTurn(actors, session, setup, guidance)
     if (!payload.choices.length) return yield* fail("No safe route. Change the cast, target or movements.")
-    const plan = resolve(yield* nextBeat(payload))
+    // The model only needs the shape and timing. Resolve and play the full route.
+    const promptSamples = 8
+    const library = payload.library.map(m => m.kind === "path" && m.samples.length > promptSamples
+      ? { ...m, samples: simplify(m.samples, promptSamples) } : m)
+    const plan = resolve(yield* nextBeat({ ...payload, library }, { xr: true }))
     if (!plan) return yield* fail("The story chose an unavailable route. Prepare again.")
     const { beat, group } = plan
     const landmarks = setup.farm ? farmLandmarks : beat.landmarks ?? session.landmarks
