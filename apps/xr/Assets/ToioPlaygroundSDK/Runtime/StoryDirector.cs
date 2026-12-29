@@ -49,7 +49,17 @@ namespace toio.Playground
         public void Reset(StorySetup setup = null)
         {
             Stop();
-            if (setup != null) Setup = setup;
+            if (setup != null)
+            {
+                // Changing the story must not erase movements taught on this mat.
+                foreach (var movement in setup.library)
+                {
+                    if (Setup.library.Count == StorySetup.MaxMovements) break;
+                    if (!Setup.HasMovement(movement.name)) Setup.library.Add(movement);
+                }
+                setup.library = Setup.library;
+                Setup = setup;
+            }
             Last = null;
             Performers.Clear();
             Goal = -1;
@@ -68,7 +78,7 @@ namespace toio.Playground
         public void Prepare()
         {
             if (Loading || Playing != null || Ready != null || Finished) return;
-            if (Setup.library.Count == 0) { Stop("Teach a movement or add presets first."); return; }
+            if (Setup.library.Count == 0) { Stop("Teach and save a movement first."); return; }
             if (manager.board.PlayableRect != new RectInt(120, 164, 260, 172))
             {
                 Stop("Stories use the simple mat with a 22-dot margin.");
@@ -179,8 +189,10 @@ namespace toio.Playground
                             Stop("Could not read the browser setup.");
                         else
                         {
+                            int before = Setup.library.Count;
+                            int shared = setup.library.Count;
                             Reset(setup);
-                            Message = "Loaded the opening, landmarks and movements.";
+                            Message = $"Loaded the opening and map. Added {Setup.library.Count - before} of {shared} shared movements.";
                         }
                     }
                 }

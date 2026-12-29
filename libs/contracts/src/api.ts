@@ -217,7 +217,7 @@ const StoryError = Schema.Struct({ _tag: Schema.Literal("StoryError"), message: 
 const XrSetup = Schema.Struct({
   story: StoryRequest.fields.story,
   farm: Schema.Boolean,
-  library: Schema.Array(Primitive).check(Schema.isBetweenLength(1, 12)),
+  library: Schema.Array(Primitive).check(Schema.isMaxLength(12)),
   zones: Schema.Array(Schema.Struct({ id: ZoneId, x: Schema.Int, y: Schema.Int })).check(Schema.isMaxLength(4)),
 })
 export type XrSetup = typeof XrSetup.Type
@@ -233,7 +233,8 @@ const XrSession = Schema.fromJsonString(Schema.Struct({
 }))
 const XrPose = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, heading: Schema.Finite })
 const XrRequest = Schema.Struct({
-  setup: XrSetup,
+  // Sharing just an opening and map is fine. Performing requires a taught movement.
+  setup: Schema.Struct({ ...XrSetup.fields, library: XrSetup.fields.library.check(Schema.isMinLength(1)) }),
   session: XrSession,
   rovers: Schema.Array(XrPose).check(Schema.isBetweenLength(minRobots, maxRobots)),
   performers: RoverIds,

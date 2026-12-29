@@ -35,6 +35,11 @@ const presets: Primitive[] = [
   ] },
 ]
 
+// Adding a preset keeps the original object. Saving an edit creates a new movement.
+export function taughtMovements(library: Primitive[]) {
+  return library.filter(movement => !presets.includes(movement))
+}
+
 export function blankMovement(kind: Primitive["kind"]): Primitive {
   if (kind === "move") return { kind, name: "", dots: 35 }
   if (kind === "turn") return { kind, name: "", degrees: 90 }

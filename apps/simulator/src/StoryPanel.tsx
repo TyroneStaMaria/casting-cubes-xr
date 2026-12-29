@@ -7,7 +7,7 @@ import { storyTurns, type Primitive, type StoryBeat } from "@casting-cubes/contr
 import { Effect, Result } from "effect"
 import { client } from "./client"
 import { movementNames } from "./movementNames"
-import { blankMovement, describe, farmFable, type useStory } from "./useStory"
+import { blankMovement, describe, farmFable, taughtMovements, type useStory } from "./useStory"
 
 type Story = ReturnType<typeof useStory>
 
@@ -205,10 +205,11 @@ function StoryLog({ story }: { story: Story }) {
 function ShareSetup({ story }: { story: Story }) {
   const [message, setMessage] = useState("")
   const [sending, setSending] = useState(false)
-  const { text, isFarm, zones, library } = story
-  useEffect(() => { setMessage("") }, [text, zones, library])
+  const { text, isFarm, zones } = story
+  useEffect(() => { setMessage("") }, [text, zones, story.library])
 
   async function share() {
+    const library = taughtMovements(story.library)
     if (library.length > 12) {
       setMessage("Choose up to 12 movements for XR.")
       return
@@ -219,13 +220,13 @@ function ShareSetup({ story }: { story: Story }) {
       Effect.timeout("5 seconds"), Effect.result,
     ))
     setSending(false)
-    setMessage(Result.isSuccess(result) ? "On XR, choose Setup → Load browser."
+    setMessage(Result.isSuccess(result) ? "On XR, teach a move, then choose Start story → Setup → Load browser."
       : result.failure._tag === "StoryError" ? result.failure.message : "Can’t share. Check the server.")
   }
 
   return <div className="row-heading">
     <button className="tool" onClick={share} disabled={story.busy || sending || !text.trim() || story.needsGate}
-      title="Share the opening, landmarks and movements with the Unity playground">
+      title="Share the opening, landmarks and taught movements. Presets stay in the browser.">
       {sending ? "Sharing…" : "Share with XR"}
     </button>
     <p role="status">{message}</p>
@@ -306,7 +307,7 @@ export function StoryPanel({ story, stop, reset }: { story: Story; stop: () => v
             <button className="tool" onClick={log.download}><Download />Download log</button>
           </div>
         )}
-        {!reading && !!library.length && <ShareSetup story={story} />}
+        {!reading && <ShareSetup story={story} />}
         {!reading && (!!history.length || !!ready) && <button className="tool" onClick={() => setShowLog(true)}><BookOpen />{history.length ? "Story so far" : "Read first turn"}</button>}
       </div>
       <div className="performance">

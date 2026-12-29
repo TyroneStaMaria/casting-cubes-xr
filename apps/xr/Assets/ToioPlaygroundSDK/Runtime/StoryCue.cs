@@ -35,29 +35,21 @@ namespace toio.Playground
     [Serializable]
     internal sealed class StorySetup
     {
+        public const int MaxMovements = 12;
         public string story;
         public bool farm;
         public List<StoryMovement> library;
         public List<StoryZone> zones;
+
+        public bool HasMovement(string name) =>
+            library.Exists(m => string.Equals(m.name, name, StringComparison.OrdinalIgnoreCase));
 
         public static StorySetup Farm() => new()
         {
             story = "Old MacDonald read the roll. “Reach the far Gate in that order, one at a time, before dark!” A voice in the fog called the last name first.",
             farm = true,
             zones = new() { new StoryZone { id = 1, x = 250, y = 191 } },
-            library = new()
-            {
-                new StoryMovement { kind = "move", name = "Step forward", dots = 35 },
-                new StoryMovement { kind = "move", name = "Make room", dots = -25 },
-                new StoryMovement { kind = "turn", name = "Look left", degrees = -90 },
-                new StoryMovement { kind = "turn", name = "Look right", degrees = 90 },
-                new StoryMovement { kind = "turn", name = "Turn away", degrees = 180 },
-                new StoryMovement { kind = "path", name = "Hesitate", samples = new[]
-                {
-                    new StorySample(), new StorySample { x = 10, ms = 200 },
-                    new StorySample { x = 10, ms = 650 }, new StorySample { x = 22, ms = 900 },
-                } },
-            },
+            library = new(),
         };
     }
 

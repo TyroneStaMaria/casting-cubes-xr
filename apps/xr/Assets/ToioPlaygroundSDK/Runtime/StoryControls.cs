@@ -46,7 +46,7 @@ namespace toio.Playground
         public void Enter()
         {
             Open = true;
-            Show(Page.Performance);
+            Show(Page.Library);
         }
 
         public void Close()
@@ -54,6 +54,12 @@ namespace toio.Playground
             Open = false;
             Stop();
             ink.StoryZones(null);
+        }
+
+        void BackToCubes()
+        {
+            Close();
+            rebuild();
         }
 
         public void Stop(string reason = null)
@@ -68,7 +74,7 @@ namespace toio.Playground
         void Show(Page next)
         {
             Stop();
-            page = next;
+            page = Library.Count == 0 ? Page.Teach : next;
             rebuild();
         }
 
@@ -99,7 +105,7 @@ namespace toio.Playground
 
         public void Build()
         {
-            ink.StoryZones(Zones.ConvertAll(z => z.Bounds));
+            ink.StoryZones(page is Page.Teach or Page.Library ? null : Zones.ConvertAll(z => z.Bounds));
             switch (page)
             {
                 case Page.Performance: Performance(); break;
@@ -142,7 +148,7 @@ namespace toio.Playground
                 ("Setup", moving ? null : () => Show(Page.Setup), default));
             panel.Row((readAhead ? "Current line" : "Read next", story.Ready != null && story.Last != null
                     ? () => { readAhead = !readAhead; textPage = 0; rebuild(); } : null, default),
-                ("Back to cubes", () => { Close(); rebuild(); }, default));
+                ("Back to cubes", BackToCubes, default));
         }
 
         void Setup()
@@ -150,10 +156,10 @@ namespace toio.Playground
             panel.Section("STORY SETUP");
             panel.Note($"{(story.Setup.farm ? "Farm fable" : "Custom story")}   /   {Library.Count} movements\n{Zones.Count} landmarks   /   {story.Number - 1} turns played");
             panel.Row(("Start over", story.Loading ? null : () => { story.Reset(); Show(Page.Performance); }, default));
-            panel.Section("REPLACE SETUP");
-            panel.Note("Load the opening, places and movements shared by the browser, or restore the farm presets.");
+            panel.Section("CHANGE STORY");
+            panel.Note("Keep your moves. Load a shared story and add new moves by name, or return to the farm.");
             panel.Row(("Load browser", story.Loading ? null : () => { story.LoadSetup(); rebuild(); }, Mint),
-                ("Farm presets", story.Loading ? null : () => { story.Reset(StorySetup.Farm()); Show(Page.Performance); }, default));
+                ("Farm fable", story.Loading ? null : () => { story.Reset(StorySetup.Farm()); Show(Page.Performance); }, default));
             panel.Row((story.Loading ? "Cancel" : "Back", () => Show(Page.Performance), default));
         }
 
@@ -165,37 +171,29 @@ namespace toio.Playground
 
         void Movements()
         {
-            movementIndex = Mathf.Clamp(movementIndex, 0, Mathf.Max(0, Library.Count - 1));
-            panel.Section($"MOVEMENTS    {Library.Count} / 12");
-            if (Library.Count > 0)
+            movementIndex = Mathf.Clamp(movementIndex, 0, Library.Count - 1);
+            var movement = Library[movementIndex];
+            bool full = Library.Count == StorySetup.MaxMovements;
+            panel.Section($"MOVEMENTS    {Library.Count} / {StorySetup.MaxMovements}");
+            panel.Note(movement.name + "\n" + movement.Description);
+            void Select(int step)
             {
-                var movement = Library[movementIndex];
-                panel.Note(movement.name + "\n" + movement.Description);
-                void Select(int step)
-                {
-                    movementIndex = (movementIndex + step + Library.Count) % Library.Count;
-                    Show(Page.Library);
-                }
+                movementIndex = (movementIndex + step + Library.Count) % Library.Count;
+                Show(Page.Library);
+            }
+            if (Library.Count > 1)
                 panel.Row(("Previous", () => Select(-1), default), ($"{movementIndex + 1} / {Library.Count}", null, default),
                     ("Next", () => Select(1), default));
-                panel.Row(("Preview", () =>
-                {
-                    if (Teacher.IsTracked) ink.StoryPath(StoryTeaching.Trace(Teacher, movement), Mint);
-                    else notify("Place this cube on the mat first.");
-                }, default), ("Remove", () => { Library.RemoveAt(movementIndex); Show(Page.Library); }, default));
-            }
-            else panel.Note("Teach your first movement or add the farm presets.");
-            panel.Row(($"Cube {actorIndex + 1}", ChangeActor, default), ("Add presets", () =>
+            panel.Row(($"Cube {actorIndex + 1}", ChangeActor, default), ("Preview", () =>
             {
-                foreach (var preset in StorySetup.Farm().library)
-                    if (Library.Count < 12 && !Taken(preset.name)) Library.Add(preset);
-                Show(Page.Library);
+                if (Teacher.IsTracked) ink.StoryPath(StoryTeaching.Trace(Teacher, movement), Mint);
+                else notify("Place this cube on the mat first.");
             }, default));
-            panel.Row((Library.Count < 12 ? "Teach" : "Library full", Library.Count < 12 ? () => Show(Page.Teach) : null, Mint),
-                ("Back", () => Show(Page.Performance), default));
+            panel.Row((full ? "Library full" : "Teach another", full ? null : () => Show(Page.Teach), default),
+                ("Remove", () => { Library.RemoveAt(movementIndex); Show(Page.Library); }, default));
+            panel.Row(("Back to cubes", BackToCubes, default),
+                (story.Last == null ? "Start story" : "Resume story", () => Show(Page.Performance), Mint));
         }
-
-        bool Taken(string name) => Library.Exists(m => string.Equals(m.name, name, StringComparison.OrdinalIgnoreCase));
 
         string MovementName(StoryMovement draft)
         {
@@ -204,7 +202,7 @@ namespace toio.Playground
                 : new[] { "Follow the path", "Explore", "Slip away", "Rush ahead" };
             string title = names[nameIndex % names.Length];
             string name = title;
-            for (int n = 2; Taken(name); n++) name = title + " " + n;
+            for (int n = 2; story.Setup.HasMovement(name); n++) name = title + " " + n;
             return name;
         }
 
@@ -212,7 +210,7 @@ namespace toio.Playground
         {
             var draft = teaching.Draft;
             panel.Section("TEACH A MOVEMENT");
-            panel.Note(ToioMRSetup.OnHeadset ? "Pinch to trace a path. Make a fist and trace an arc around the cube to rotate."
+            panel.Note(ToioMRSetup.OnHeadset ? "Pinch to draw a path. To turn, curl your fingers into a loose claw and twist like a dial."
                 : "Left-drag to draw a path. Right-drag an arc around the cube to rotate.");
             panel.Row(($"Cube {actorIndex + 1}", ChangeActor, default), ("Clear", () => Show(Page.Teach), default));
             if (draft != null)
@@ -221,13 +219,15 @@ namespace toio.Playground
                 panel.Note(draft.name + "\n" + draft.Description);
                 panel.Row(("Another name", () => { nameIndex++; rebuild(); }, default));
             }
-            else panel.Note("Open your hand or release the mouse to finish. Hold still on a path to add a pause.");
+            else panel.Note(ToioMRSetup.OnHeadset ? "Hold still to add a pause. Open your hand to finish, then save your movement."
+                : "Hold still to add a pause. Release the mouse to finish, then save your movement.");
             panel.Row(("Save", draft == null ? null : () =>
             {
                 Library.Add(draft);
                 movementIndex = Library.Count - 1;
                 Show(Page.Library);
-            }, draft != null ? Mint : default), ("Cancel", () => Show(Page.Library), default));
+            }, draft != null ? Mint : default), Library.Count == 0
+                ? ("Back to cubes", BackToCubes, default) : ("Cancel", () => Show(Page.Library), default));
         }
 
         void Guide()
