@@ -11,7 +11,6 @@ namespace toio.Playground
         ToioMRSetup setup;
         OVRHand left, right;
         MaterialPropertyBlock fistTint;
-        bool useLeft;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Bootstrap()
@@ -64,22 +63,10 @@ namespace toio.Playground
 
         void LateUpdate()
         {
-            var r = ReadHand(right, ref setup.RightHand);
-            var l = ReadHand(left, ref setup.LeftHand);
-            if (!l.HasValue && !r.HasValue)
-            {
-                setup.ClearPointer();
-                return;
-            }
-
-            // Keep hovering with the last active hand when both are open.
-            if (!r.HasValue || !l.HasValue) useLeft = l.HasValue;
-            else if (l.Value.held != r.Value.held) useLeft = l.Value.held;
-            var pointer = (useLeft ? l : r).Value;
-            setup.SubmitPointer(pointer.ray, pointer.held, pointer.tip, useLeft);
+            setup.SubmitHandRays(ReadHand(left, ref setup.LeftHand), ReadHand(right, ref setup.RightHand));
         }
 
-        (Ray ray, bool held, Vector3 tip)? ReadHand(OVRHand hand, ref ToioMRSetup.HandContact? contact)
+        Ray? ReadHand(OVRHand hand, ref ToioMRSetup.HandContact? contact)
         {
             bool wasFist = contact?.fist == true;
             contact = ReadContact(hand, contact);
@@ -89,7 +76,7 @@ namespace toio.Playground
 
             if (!contact.HasValue || !hand.IsPointerPoseValid) return null;
             var pose = hand.PointerPose;
-            return (new Ray(pose.position, pose.forward), contact.Value.pinching, contact.Value.tip);
+            return new Ray(pose.position, pose.forward);
         }
 
         static ToioMRSetup.HandContact? ReadContact(OVRHand hand, ToioMRSetup.HandContact? previous)

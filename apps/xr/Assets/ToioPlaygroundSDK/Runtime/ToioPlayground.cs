@@ -358,11 +358,8 @@ namespace toio.Playground
             bool headset = ToioMRSetup.OnHeadset;
             Vector3 hit = default;
             if (!headset && !setup.Held) placement?.Release();
-            var aimingHand = setup.PointerLeft ? setup.LeftHand : setup.RightHand;
-            bool nearGrab = placement != null && (placement.SettingCenter
-                ? placement.PinNear(aimingHand) : placement.NearHandle(aimingHand));
             bool overMenu = !gesture.Active && !story.Capturing && placement?.Dragging != true && placement?.HoldingPin != true &&
-                panel.Point(setup, !nearGrab, out hit);
+                panel.Point(setup, placement, out hit);
             bool usingMenu = overMenu && panel.Engaged;
             if (story.Open && !panel.Visible)
             {

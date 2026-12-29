@@ -24,6 +24,8 @@ namespace toio.Playground
         public bool Pressed { get; private set; }
         public Ray Pointer { get; private set; }
         public Vector3 Tip { get; private set; }
+        internal Ray? LeftRay { get; private set; }
+        internal Ray? RightRay { get; private set; }
 
         // Direct contact stays available even when Quest has no valid aiming ray.
         public struct HandContact
@@ -67,6 +69,30 @@ namespace toio.Playground
             SubmitPointer(ray, Mouse.current.leftButton.isPressed, ray.GetPoint(distance));
         }
 
+        public void SubmitHandRays(Ray? left, Ray? right)
+        {
+            if (!left.HasValue && !right.HasValue)
+            {
+                ClearPointer();
+                return;
+            }
+
+            // Default for the mat and beam. The panel can pick either ray after hit testing.
+            LeftRay = left;
+            RightRay = right;
+            bool useLeft = PointerLeft;
+            if (!left.HasValue || !right.HasValue) useLeft = left.HasValue;
+            else if (LeftHand.Value.down != RightHand.Value.down) useLeft = LeftHand.Value.down;
+            else if (LeftHand.Value.pinching != RightHand.Value.pinching) useLeft = LeftHand.Value.pinching;
+            SelectRay(useLeft);
+        }
+
+        internal void SelectRay(bool left)
+        {
+            var hand = (left ? LeftHand : RightHand).Value;
+            SubmitPointer((left ? LeftRay : RightRay).Value, hand.pinching, hand.tip, left);
+        }
+
         public void SubmitPointer(Ray ray, bool held, Vector3 tip, bool left = false)
         {
             Pressed = OnHeadset ? (left ? LeftHand : RightHand)?.down == true : held && !Held;
@@ -79,6 +105,7 @@ namespace toio.Playground
 
         public void ClearPointer()
         {
+            LeftRay = RightRay = null;
             HasPointer = false;
             Held = Pressed = false;
         }
