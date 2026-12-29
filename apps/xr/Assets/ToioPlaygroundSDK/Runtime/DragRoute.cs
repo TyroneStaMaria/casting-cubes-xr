@@ -19,6 +19,7 @@ namespace toio.Playground
         Vector2 min, max;
 
         public readonly List<Vector2> Points = new();
+        public readonly Dictionary<ToioActor, StoryZone> Goals = new();
         public Vector2 Offset => Points[^1];
 
         void Obstacle(Vector2 a, Vector2 b, float radius)
@@ -158,11 +159,30 @@ namespace toio.Playground
             return true;
         }
 
-        public bool Plan(Dictionary<ToioActor, Vector2> selection, Vector2 offset,
-            StoryZone zone = null, bool suggestion = false)
+        public bool Plan(Dictionary<ToioActor, Vector2> selection, Vector2 offset, bool suggestion = false)
         {
             Points.Clear();
-            if (!Map(selection) || !Inside(offset)) return false;
+            if (!Map(selection)) return false;
+
+            // Intersect each performer's target in offset space. Once all rings
+            // are aimed inside, an adjustment must keep every ring inside.
+            bool aimed = Goals.Count > 0;
+            var low = min;
+            var high = max;
+            foreach (var (actor, zone) in Goals)
+            {
+                if (!selection.TryGetValue(actor, out var start)) return false;
+                if (!suggestion && !zone.Contains(start + offset)) { aimed = false; break; }
+                var inset = Vector2.one * StoryZone.Radius;
+                low = Vector2.Max(low, zone.Bounds.min + inset - start);
+                high = Vector2.Min(high, zone.Bounds.max - inset - start);
+            }
+            if (aimed && suggestion)
+            {
+                if (low.x > high.x || low.y > high.y) return false;
+                offset = Vector2.Max(low, Vector2.Min(offset, high));
+            }
+            if (!Inside(offset)) return false;
             if ((!suggestion || offset.sqrMagnitude >= 144) && Clear(offset, EndpointPadding))
             {
                 if (Connect(offset)) return true;
@@ -173,29 +193,24 @@ namespace toio.Playground
             Explore();
             float best = suggestion ? float.PositiveInfinity : MaxAdjustment * MaxAdjustment;
             Vector2 target = default;
-            Vector2 center = default;
-            if (zone != null)
-                foreach (var start in selection.Values) center = zone.Bounds.center - start;
 
             void Consider(Vector2 p)
             {
                 float error = (p - offset).sqrMagnitude;
                 if (error >= best || (suggestion ? p.sqrMagnitude < 144 : Vector2.Dot(p, offset) <= 0)) return;
-                if (zone != null && (Mathf.Abs(p.x - center.x) > 30 || Mathf.Abs(p.y - center.y) > 22)) return;
+                if (aimed && (p.x < low.x || p.x > high.x || p.y < low.y || p.y > high.y)) return;
                 best = error;
                 target = p;
             }
             for (int i = 1; i < reachable.Count; i++) Consider(reachable[i].point);
             if (target != default && Connect(target)) return true;
-            if (zone == null) return false;
+            if (!aimed) return false;
 
-            // A pig in the middle can leave only the four inset corners free.
-            // These may lie between grid cells, just like the server's suggestions.
+            // A narrow common target can fall between grid cells.
             target = default;
-            for (int x = -30; x <= 30; x += 60)
-            for (int y = -22; y <= 22; y += 44)
+            for (int i = 0; i < 4; i++)
             {
-                var p = center + new Vector2(x, y);
+                var p = new Vector2(i < 2 ? low.x : high.x, i % 2 == 0 ? low.y : high.y);
                 if (Clear(p, EndpointPadding)) Consider(p);
             }
             return target != default && Connect(target);

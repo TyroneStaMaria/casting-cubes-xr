@@ -16,14 +16,14 @@ namespace toio.Playground
         readonly Action<string> notify;
         readonly string service;
         readonly CubeGesture gesture;
-        readonly StoryPlayback leg;
         readonly List<string> passages = new();
         UnityWebRequest request;
         StoryDirection ready, last;
-        StoryRover[] starts, arrival;
-        Vector2 origin, target;
+        // The cue's original poses survive retries. Each drag gets a fresh
+        // tracking baseline, and the next request carries the settled arrival.
+        StoryRover[] cueStarts, starts, arrival;
         Vector2? suggestion;
-        string message;
+        string message, numbers, roles;
         int page;
         bool reading;
 
@@ -31,12 +31,12 @@ namespace toio.Playground
         public bool Capturing => gesture.Active;
         // A reply can be ready in the background. Only a visible cue owns mat input.
         public CubeGesture Selection => !reading && ready != null && starts != null ? gesture : null;
-        public ToioActor Requested => Selection != null ? Performer : null;
-        public Vector2? Destination => leg.Active ? target : null;
+        public readonly StoryPlayback Playback;
         int Number => (last?.number ?? 0) + 1;
         bool Finished => last != null && last.number == last.total;
-        ToioActor Performer => manager.actors[ready.rover - 1];
-        bool Selected => gesture.Selected.Count == 1 && gesture.Selected.ContainsKey(Performer);
+        Dictionary<ToioActor, StoryZone> Goals => gesture.Route.Goals;
+        bool Selected => gesture.Selected.Count == Goals.Count && Goals.Count > 0 &&
+            Array.TrueForAll(ready.performers, p => gesture.Selected.ContainsKey(manager.actors[p.rover - 1]));
 
         public DirectedStory(ToioManager manager, string server, PlaygroundPanel panel,
             PlaygroundInk ink, Action rebuild, Action<string> notify)
@@ -48,7 +48,7 @@ namespace toio.Playground
             this.notify = notify;
             service = server.TrimEnd('/') + "/story/direct";
             gesture = new CubeGesture(manager.board, manager.actors, notify, Drag) { Route = new DragRoute() };
-            leg = new StoryPlayback(manager);
+            Playback = new StoryPlayback(manager);
         }
 
         public void Enter(CubeGesture manual)
@@ -67,7 +67,7 @@ namespace toio.Playground
         }
 
         // A user stop pauses the assignment. Retry takes fresh poses and requires
-        // a new lasso, even if the cube coasted into the landmark while stopping.
+        // a new lasso, even if the group coasted into place while stopping.
         public void Stop(string reason)
         {
             reading = Finished;
@@ -79,9 +79,9 @@ namespace toio.Playground
             request?.Abort();
             request?.Dispose();
             request = null;
-            leg.Stop();
+            Playback.Stop();
             gesture.Deselect();
-            gesture.Goal = null;
+            Goals.Clear();
             suggestion = null;
             starts = null;
             notify(null);
@@ -91,6 +91,7 @@ namespace toio.Playground
         void Discard(string reason = null)
         {
             ready = null;
+            cueStarts = null;
             Pause(reason);
         }
 
@@ -111,7 +112,7 @@ namespace toio.Playground
                 for (int j = 0; j < i; j++)
                     if (Vector2.Distance(actor.MatPosition, manager.actors[j].MatPosition) < StoryPlayback.Clearance)
                         return $"Leave at least {StoryPlayback.Clearance} dots between cubes #{j + 1} and #{i + 1}.";
-                if (starts == null || (leg.Active && actor == Performer)) continue;
+                if (starts == null || (Playback.Active && Goals.ContainsKey(actor))) continue;
                 var start = starts[i];
                 if (Vector2.Distance(actor.MatPosition, new Vector2(start.x, start.y)) > 4 ||
                     Mathf.Abs(Mathf.DeltaAngle(actor.Heading, start.heading)) > 8)
@@ -136,7 +137,7 @@ namespace toio.Playground
             if (ready != null) { Suggest(); return; }
             var body = new DirectionRequest
             {
-                rovers = starts, arrival = arrival, session = last?.session ?? StoryDirector.EmptySession,
+                ensemble = true, rovers = starts, arrival = arrival, session = last?.session ?? StoryDirector.EmptySession,
             };
             try
             {
@@ -152,9 +153,8 @@ namespace toio.Playground
 
         bool Valid(StoryDirection cue)
         {
-            if (cue?.number != Number || cue.total != StoryDirector.Turns ||
-                cue.rover is < 1 or > 4 || cue.goal is < 0 or > 3 ||
-                string.IsNullOrWhiteSpace(cue.direction) || string.IsNullOrWhiteSpace(cue.narration) ||
+            if (cue?.number != Number || (cue.total != StoryDirector.Turns && cue.total != Number) ||
+                cue.performers == null || cue.performers.Length is < 1 or > 4 || string.IsNullOrWhiteSpace(cue.narration) ||
                 string.IsNullOrWhiteSpace(cue.session) || cue.cast?.Length != 4 || cue.landmarks?.Length != 4 ||
                 cue.zones?.Length != 4 || Array.Exists(cue.zones, z => z == null)) return false;
             Array.Sort(cue.zones, (a, b) => a.id.CompareTo(b.id));
@@ -165,7 +165,18 @@ namespace toio.Playground
                     !manager.board.TryGetMatTarget(zone.Bounds.min, out _) ||
                     !manager.board.TryGetMatTarget(zone.Bounds.max, out _)) return false;
             }
-            return cue.spot != null && cue.zones[cue.goal].Contains(cue.spot.Position);
+            var ids = new HashSet<int>();
+            Vector2? offset = null;
+            foreach (var part in cue.performers)
+            {
+                if (part == null || part.rover is < 1 or > 4 || !ids.Add(part.rover) ||
+                    part.goal is < 0 or > 3 || !cue.zones[part.goal].Contains(part.spot)) return false;
+                var start = starts[part.rover - 1];
+                var delta = part.spot - new Vector2(start.x, start.y);
+                if (delta.magnitude < 6 || (offset.HasValue && Vector2.Distance(offset.Value, delta) > .01f)) return false;
+                offset = delta;
+            }
+            return true;
         }
 
         void ReadReply()
@@ -184,6 +195,7 @@ namespace toio.Playground
                 if (Valid(cue))
                 {
                     ready = cue;
+                    cueStarts = starts;
                     if (!reading) Suggest();
                 }
                 else Pause("Invalid direction. Retry this turn.");
@@ -193,30 +205,37 @@ namespace toio.Playground
 
         void Suggest()
         {
-            var actor = Performer;
-            var from = actor.MatPosition;
-            gesture.Goal = ready.zones[ready.goal];
-            var cast = new Dictionary<ToioActor, Vector2> { [actor] = from };
+            Goals.Clear();
+            var cast = new Dictionary<ToioActor, Vector2>();
+            foreach (var part in ready.performers)
+            {
+                var actor = manager.actors[part.rover - 1];
+                Goals.Add(actor, ready.zones[part.goal]);
+                cast.Add(actor, actor.MatPosition);
+            }
+            numbers = string.Join(" ", Array.ConvertAll(ready.performers, p => $"#{p.rover}"));
+            roles = string.Join(" · ", Array.ConvertAll(ready.performers, p => $"#{p.rover} {ready.cast[p.rover - 1]}"));
+            var lead = ready.performers[0];
+            var offset = lead.spot - manager.actors[lead.rover - 1].MatPosition;
             var route = gesture.Route;
-            suggestion = route.Plan(cast, ready.spot.Position - from, gesture.Goal, suggestion: true)
-                ? from + route.Offset : null;
+            suggestion = route.Plan(cast, offset, suggestion: true) ? route.Offset : null;
             route.Points.Clear();
         }
 
         public bool Point(ToioMRSetup setup, out Vector3 hit)
         {
             hit = default;
-            if (Selection == null || leg.Active) return false;
+            if (Selection == null || Playback.Active) return false;
             bool selected = Selected;
             bool used = gesture.Point(setup, out hit);
             if (gesture.Selected.Count > 0 && !Selected)
             {
                 gesture.Deselect();
-                notify($"Lasso only #{ready.rover} {ready.cast[ready.rover - 1]}.");
+                notify($"Lasso only {numbers}.");
             }
             if (gesture.Lasso.Count > 0)
                 gesture.Blocked = gesture.HasLoop() && Array.Exists(manager.actors,
-                    actor => gesture.Inside(actor.MatPosition) != (actor == Performer));
+                    actor => gesture.Inside(actor.MatPosition) != Goals.ContainsKey(actor));
             if (selected != Selected)
             {
                 if (Selected) notify(null);
@@ -225,32 +244,40 @@ namespace toio.Playground
             return used;
         }
 
-        void Drag(Vector2 offset)
+        void Drag(Vector2 _)
         {
-            if (Selection == null || leg.Active || !Selected) return;
-            var actor = Performer;
-            target = gesture.Selected[actor] + offset;
-            origin = actor.MatPosition;
-            if (leg.BeginDrag(gesture, out var error)) notify(null);
+            if (Selection == null || Playback.Active || !Selected) return;
+            if (Playback.BeginDrag(gesture, out var error)) notify(null);
             else notify(error);
+        }
+
+        bool AllInside()
+        {
+            foreach (var part in ready.performers)
+            {
+                var actor = manager.actors[part.rover - 1];
+                var start = cueStarts[part.rover - 1];
+                if (actor.MatPosition == gesture.Selected[actor] || actor.MatPosition == new Vector2(start.x, start.y) ||
+                    !Goals[actor].Contains(actor.MatPosition)) return false;
+            }
+            return true;
         }
 
         void Arrived()
         {
-            leg.Stop();
-            var actor = Performer;
-            if (actor.MatPosition == origin || !ready.zones[ready.goal].Contains(actor.MatPosition))
+            Playback.Stop();
+            if (!AllInside())
             {
                 gesture.Cancel();
-                starts[ready.rover - 1] = StoryRover.From(actor, ready.rover);
+                starts = Snapshot();
                 Suggest();
-                notify($"Drag again to reach {ready.landmarks[ready.goal]}.");
+                notify("Drag again so everyone moves and ends inside.");
                 return;
             }
             // Keep the measured cast separate from live poses on retries and detours.
             arrival = Snapshot();
             last = ready;
-            passages.Add(last.narration.Replace("” “", "”\n“"));
+            passages.Add(last.narration);
             page = passages.Count - 1;
             reading = true;
             Discard();
@@ -259,12 +286,14 @@ namespace toio.Playground
 
         public void Tick()
         {
-            if (Selection != null) ink.CastMarker(ready.rover, !gesture.Dragging && !leg.Active && suggestion.HasValue);
+            if (Selection != null)
+                foreach (var part in ready.performers)
+                    ink.CastMarker(part.rover, Playback.Active ? null : suggestion);
             if (starts == null) return;
             if (CastProblem() is { } problem) Discard(problem);
-            else if (leg.Active)
+            else if (Playback.Active)
             {
-                if (leg.Tick(out var error)) Arrived();
+                if (Playback.Tick(out var error)) Arrived();
                 else if (error != null) Discard(error);
                 else return;
             }
@@ -273,19 +302,19 @@ namespace toio.Playground
             rebuild();
         }
 
-        string Landmark => ready.landmarks[ready.goal];
-        string Role => ready.cast[ready.rover - 1];
+        string Landmark => ready.landmarks[ready.performers[0].goal];
 
         public string CueTitle
         {
             get
             {
                 if (Selection == null) return null;
-                if (leg.Active) return $"{Role} is moving";
-                if (gesture.Lasso.Count > 0 || !Selected) return $"Lasso #{ready.rover} {Role}";
+                if (Playback.Active) return $"Moving {numbers}";
+                if (gesture.Lasso.Count > 0 || !Selected) return $"Lasso {numbers}";
                 if (gesture.Blocked) return "Route blocked";
                 if (gesture.Dragging && gesture.HasDrag)
                     return ToioMRSetup.OnHeadset ? "Open your hand to move" : "Release to move";
+                if (Goals.Count > 1) return ToioMRSetup.OnHeadset ? "Drag the group with a fist" : "Right-drag the group";
                 return ToioMRSetup.OnHeadset ? $"Drag a fist toward {Landmark}" : $"Right-drag toward {Landmark}";
             }
         }
@@ -293,21 +322,26 @@ namespace toio.Playground
         public string Hint()
         {
             if (Selection == null) return null;
-            if (leg.Active) return $"Keep the path to {Landmark} clear.";
-            if (gesture.Lasso.Count > 0) return gesture.Blocked ? $"Include only cube #{ready.rover}."
-                : gesture.HasLoop() ? "Release to select." : $"Loop around cube #{ready.rover}.";
+            if (Playback.Active) return "Keep all paths clear.";
+            if (gesture.Lasso.Count > 0) return gesture.Blocked ? $"Include only {numbers}."
+                : gesture.HasLoop() ? "Release to select." : "Trace one loop around the numbers.";
             if (gesture.Dragging)
             {
                 if (gesture.Blocked) return "Aim for a clear spot. Releasing now cancels the move.";
                 if (!gesture.HasDrag) return "Drag a little farther to move.";
-                bool inside = ready.zones[ready.goal].Contains(gesture.Selected[Performer] + gesture.Route.Offset);
-                string place = inside ? $"Inside {Landmark}." : $"Outside {Landmark}.";
-                return gesture.Route.Offset != gesture.Offset ? $"Target adjusted. {place} Check the ring." : place;
+                string adjusted = gesture.Route.Offset != gesture.Offset ? "Target adjusted. " : "";
+                foreach (var part in ready.performers)
+                {
+                    var actor = manager.actors[part.rover - 1];
+                    if (!Goals[actor].Contains(gesture.Selected[actor] + gesture.Route.Offset))
+                        return $"{adjusted}#{part.rover} outside {ready.landmarks[part.goal]}.";
+                }
+                return adjusted + (Goals.Count > 1 ? "All rings inside." : $"Inside {Landmark}.");
             }
-            if (!suggestion.HasValue) return $"No clear spot in {Landmark}. Make room and retry.";
-            if (Selected) return suggestion != ready.spot.Position ? "The dot moved to a clear spot. Check the ring."
+            if (!suggestion.HasValue) return "No clear target. Stop and make room.";
+            if (Selected) return Goals.Count > 1 ? "Match each ring to its mint number."
                 : "Check the target ring before releasing.";
-            return ToioMRSetup.OnHeadset ? "Pinch and trace a loop." : "Left-drag a loop.";
+            return roles;
         }
 
         void ShowCue()
@@ -321,7 +355,7 @@ namespace toio.Playground
         void Reread()
         {
             gesture.Deselect();
-            gesture.Goal = null;
+            Goals.Clear();
             suggestion = null;
             notify(null);
             reading = true;
@@ -344,7 +378,7 @@ namespace toio.Playground
             var map = cue ?? last;
             panel.StoryCast = map?.cast;
             ink.StoryZones(map == null ? null : Array.ConvertAll(map.zones, z => z.Bounds),
-                map?.landmarks, cue?.goal ?? -1, cue == null ? null : suggestion);
+                map?.landmarks, performers: cue?.performers);
 
             void Exit() { Close(); rebuild(); }
             void Halt() { Stop("Retry this direction with a fresh lasso."); rebuild(); }
@@ -352,7 +386,7 @@ namespace toio.Playground
             void Earlier() { page--; rebuild(); }
 
             const string title = "The Three Little Pigs";
-            string turn = $"Turn {Number} of {StoryDirector.Turns}";
+            string turn = $"Turn {Number}";
             (string, Action) exit = ("Exit story", Exit), stop = ("Stop", Halt), restart = ("Restart", Restart);
             if (cue != null)
             {
@@ -371,7 +405,7 @@ namespace toio.Playground
                 {
                     (string, Action) next = request != null ? ("Preparing...", null)
                         : message != null ? ("Retry", Retry) : ("Show cue", ShowCue);
-                    panel.ReaderPage(message ?? title, $"Turn {last.number} of {last.total}", passage,
+                    panel.ReaderPage(message ?? title, $"Turn {last.number}", passage,
                         starts != null ? stop : exit, earlier, next, message != null);
                 }
             }
@@ -381,8 +415,12 @@ namespace toio.Playground
                 panel.ReaderPage(title, turn, "Preparing a direction. Keep all four cubes on the mat.",
                     stop, default, default);
             else
-                panel.ReaderPage(title, turn, "Place all four cubes on the mat. Move the highlighted cube into its landmark to reveal each passage.",
-                    exit, default, ("Prepare", ShowCue));
+            {
+                string how = ToioMRSetup.OnHeadset
+                    ? "Pinch to loop around all the amber cubes. Drag your fist toward the matching mint numbers. Open your hand to move."
+                    : "Left-drag one loop around all the amber cubes. Right-drag toward the matching mint numbers. Release to move.";
+                panel.ReaderPage(title, turn, $"Place all four cubes on the mat. {how}", exit, default, ("Prepare", ShowCue));
+            }
         }
     }
 }

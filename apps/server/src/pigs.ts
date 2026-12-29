@@ -1,5 +1,5 @@
 import {
-  encounterRange, pigCast, pigLandmarks, pigZones, type DirectionRequest, type StoryRequest, type Visit,
+  pigCast, pigLandmarks, pigZones, type DirectionRequest, type StoryRequest, type Visit,
 } from "@casting-cubes/contracts"
 import { placeAt, zoneSize } from "@casting-cubes/story/landmarks"
 import { clearance, closestPass } from "@casting-cubes/story/routing"
@@ -7,8 +7,9 @@ import { distance, inside, occupied, snapshot, type Rover } from "@casting-cubes
 import { commitTurn } from "@casting-cubes/story/storyMemory"
 import { Effect } from "effect"
 import { nextBeat } from "./story.ts"
+import { directEnsemble, witnesses } from "./xrPigs.ts"
 
-// The storyteller reads the same tale on every run. The agents direct the
+// The browser reads the same tale on every run. The agents direct the
 // staging, including whose journey to follow on each trip along Hill Road.
 const scenes: { rover?: number; goal: Visit["zone"]; cue: string; outcome: string }[] = [
   {
@@ -65,20 +66,20 @@ function fail(message: string) {
   return Effect.fail({ _tag: "StoryError" as const, message })
 }
 
-function cast(poses: DirectionRequest["rovers"], arrived?: number): Rover[] {
+function cast(poses: DirectionRequest["rovers"]): Rover[] {
   return poses.toSorted((a, b) => a.id - b.id).map(p => ({
-    ...p, status: p.id === arrived ? "Arrived" : "Idle", target: { x: p.x, y: p.y },
+    ...p, status: "Idle", target: { x: p.x, y: p.y },
   }))
+}
+
+function validCast(actors: Rover[]) {
+  return actors.every((r, i) => r.id === i + 1 && inside(r) && !occupied(actors, r.id, r))
 }
 
 // Eaten pigs remain real obstacles, but cannot speak or witness later turns.
 function onStage(actors: Rover[], completed: number) {
   const eaten = completed >= 4 ? 2 : completed >= 2 ? 1 : 0
   return actors.filter(r => r.id > eaten)
-}
-
-function witnesses(actors: Rover[], id: number, point: { x: number; y: number }) {
-  return actors.filter(r => r.id !== id && distance(r, point) <= encounterRange).map(r => r.id)
 }
 
 // A corner is a suggestion. A different clear spot inside the same outline
@@ -113,29 +114,41 @@ function destinations(actors: Rover[], live: Rover[], ids: number[], goal: Visit
   return roomy.length ? roomy : available
 }
 
-export function directPigs({ session, rovers, arrival }: DirectionRequest) {
+export function directPigs({ session, rovers, arrival, ensemble = false }: DirectionRequest) {
   return Effect.gen(function* () {
     const actors = cast(rovers)
-    if (actors.some((r, i) => r.id !== i + 1 || !inside(r) || occupied(actors, r.id, r))) {
+    if (!validCast(actors)) {
       return yield* fail("Place cubes 1–4 on the playable mat, at least 33 dots apart.")
     }
     const { pending } = session
     let { history, characters } = session
     if (pending) {
-      const [action] = pending.actions
-      const arrived = cast(arrival?.length ? arrival : rovers, action.rover)
-      const actor = arrived[action.rover - 1]
-      if (!actor || actor.id !== action.rover || !action.visit || placeAt(actor, pigZones) !== action.visit.zone) {
-        return yield* fail("Finish the requested move inside the highlighted landmark first.")
+      if (ensemble && history.at(-1)?.change?.open === "") return yield* fail("The story has ended. Start over to perform again.")
+      const arrived = cast(arrival?.length ? arrival : rovers)
+      const starts = pending.starts && cast(pending.starts)
+      if (ensemble && (!arrival?.length || !starts || !validCast(starts) || !validCast(arrived))) {
+        return yield* fail("Check the saved direction and all four cubes at arrival.")
       }
-      // Only actual neighbors at the end of the user's move witness this scene.
-      const live = onStage(arrived, history.length)
-      const measured = { ...action, primitives: ["Fist move"], witnesses: witnesses(live, actor.id, actor) }
-      const completed = commitTurn(session, { ...pending, actions: [measured] }, live, pigZones, pigLandmarks)
+      if (!ensemble && (starts || pending.actions.length !== 1)) return yield* fail("Continue this group with ensemble enabled.")
+      for (const { rover, visit } of pending.actions) {
+        const actor = arrived[rover - 1]
+        if (!actor || actor.id !== rover || actor.status === "Arrived" || !visit ||
+          placeAt(actor, pigZones) !== visit.zone || (starts && distance(actor, starts[rover - 1]) === 0)) {
+          return yield* fail("Finish each requested move inside its highlighted landmark first.")
+        }
+        arrived[rover - 1] = { ...actor, status: "Arrived" }
+      }
+      // A later detour or retry must not change who witnessed the completed turn.
+      const live = ensemble ? arrived : onStage(arrived, history.length)
+      const actions = pending.actions.map(a => ({
+        ...a, primitives: ensemble ? a.primitives : ["Fist move"], witnesses: witnesses(live, a.rover, arrived[a.rover - 1]),
+      }))
+      const completed = commitTurn(session, { ...pending, actions }, live, pigZones, pigLandmarks)
       if (!completed) return yield* fail("Check the performing cube and try again.")
       history = completed.history
       characters = completed.characters
     }
+    if (ensemble) return yield* directEnsemble(actors, { history, characters })
     const scene = scenes[history.length]
     if (!scene) return yield* fail("The story has ended. Start over to perform again.")
     const live = onStage(actors, history.length)

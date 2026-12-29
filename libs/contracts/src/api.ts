@@ -274,21 +274,28 @@ const PigPoses = Schema.Array(Schema.Struct({ id: PigId, ...XrPose.fields })).ch
 const DirectionSession = Schema.fromJsonString(Schema.Struct({
   history: StoryRequest.fields.history,
   characters: Schema.Array(CharacterMemory).check(Schema.isMaxLength(4)),
-  pending: Schema.optional(StoryResult),
+  // Even a partner staying at the same house must take part in the drag.
+  pending: Schema.optional(Schema.Struct({ ...StoryResult.fields, starts: Schema.optional(PigPoses) })),
 }))
 const DirectionRequest = Schema.Struct({
   session: DirectionSession,
   rovers: PigPoses,
+  // Only clients that can lasso and stage an entire group request an ensemble.
+  ensemble: Schema.optional(Schema.Boolean),
   // JsonUtility sends [] for an unset array on the first turn.
   arrival: Schema.optional(Schema.Union([Schema.Tuple([]), PigPoses])),
 })
 export type DirectionRequest = typeof DirectionRequest.Type
+const mark = {
+  rover: PigId,
+  goal: ZoneId,
+  spot: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }),
+}
 const Direction = Schema.Struct({
   number: Schema.Int,
   total: Schema.Int,
-  rover: PigId,
-  goal: ZoneId,
-  spot: Schema.Struct({ x: Schema.Int, y: Schema.Int }),
+  ...mark,
+  performers: Schema.optional(Schema.Array(Schema.Struct(mark)).check(Schema.isBetweenLength(1, pigCast.length))),
   direction: Schema.String,
   narration: StoryBeat.fields.narration,
   cast: Cast.check(Schema.isBetweenLength(4, 4)),
