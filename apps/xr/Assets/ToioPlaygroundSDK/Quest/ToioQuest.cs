@@ -110,35 +110,59 @@ namespace toio.Playground
             float palmLength = Vector3.Distance(wrist, knuckle);
             if (palmLength < .001f) return null;
 
-            // From above the tips disappear under the palm. Measure whether the middle
-            // phalanges turn back toward the wrist, allowing one unreliable finger.
-            bool wasFist = previous?.fist == true;
             var forward = (knuckle - wrist) / palmLength;
-            bool Curled(Vector3 middle, Vector3 distal) =>
-                Vector3.Dot((distal - middle).normalized, forward) < (wasFist ? .1f : -.2f);
-            bool indexCurled = Curled(Joint(Bone.XRHand_IndexIntermediate, Bone.Hand_Index2),
+            var indexBase = Joint(Bone.XRHand_IndexProximal, Bone.Hand_Index1);
+            var across = indexBase - Joint(Bone.XRHand_LittleProximal, Bone.Hand_Pinky1);
+            var palmNormal = Vector3.Cross(forward, across).normalized;
+            if (type == OVRSkeleton.SkeletonType.HandLeft || type == OVRSkeleton.SkeletonType.XRHandLeft)
+                palmNormal = -palmNormal;
+
+            // The middle phalanges point down in a palm-down claw and back toward
+            // the wrist in a fist. The tips can disappear under a closed hand.
+            bool wasFist = previous?.fist == true;
+            bool wasClaw = previous?.claw == true;
+            int bent = 0, curled = 0;
+            void CountFinger(Vector3 middle, Vector3 distal)
+            {
+                var direction = (distal - middle).normalized;
+                if (Vector3.Dot(direction, palmNormal) > (wasClaw ? .35f : .6f)) bent++;
+                if (Vector3.Dot(direction, forward) < (wasFist ? .1f : -.2f)) curled++;
+            }
+            CountFinger(Joint(Bone.XRHand_IndexIntermediate, Bone.Hand_Index2),
                 Joint(Bone.XRHand_IndexDistal, Bone.Hand_Index3));
-            int curled = indexCurled ? 1 : 0;
-            if (Curled(Joint(Bone.XRHand_MiddleIntermediate, Bone.Hand_Middle2),
-                Joint(Bone.XRHand_MiddleDistal, Bone.Hand_Middle3))) curled++;
-            if (Curled(Joint(Bone.XRHand_RingIntermediate, Bone.Hand_Ring2),
-                Joint(Bone.XRHand_RingDistal, Bone.Hand_Ring3))) curled++;
-            if (Curled(Joint(Bone.XRHand_LittleIntermediate, Bone.Hand_Pinky2),
-                Joint(Bone.XRHand_LittleDistal, Bone.Hand_Pinky3))) curled++;
+            bool indexCurled = curled > 0;
+            CountFinger(Joint(Bone.XRHand_MiddleIntermediate, Bone.Hand_Middle2),
+                Joint(Bone.XRHand_MiddleDistal, Bone.Hand_Middle3));
+            CountFinger(Joint(Bone.XRHand_RingIntermediate, Bone.Hand_Ring2),
+                Joint(Bone.XRHand_RingDistal, Bone.Hand_Ring3));
+            CountFinger(Joint(Bone.XRHand_LittleIntermediate, Bone.Hand_Pinky2),
+                Joint(Bone.XRHand_LittleDistal, Bone.Hand_Pinky3));
 
             // OVR can report a pinch inside a fist. A lasso pinch reaches beyond the knuckles.
+            float thumbGap = Vector3.Distance(tip, thumbTip);
             bool pinch = hand.GetFingerIsPinching(OVRHand.HandFinger.Index) ||
-                Vector3.Distance(tip, thumbTip) < (previous?.pinching == true ? .035f : .022f);
-            var indexBase = Joint(Bone.XRHand_IndexProximal, Bone.Hand_Index1);
+                thumbGap < (previous?.pinching == true ? .035f : .022f);
             float reach = Vector3.Dot(tip - indexBase, forward) / palmLength;
             bool lassoPinch = pinch && (!indexCurled || reach >= (wasFist ? .3f : .22f));
             bool fist = !lassoPinch && (wasFist ? curled >= 2 && reach < .65f : curled >= 3 && reach < .4f);
             bool pinching = !fist && pinch;
+
+            // A dial grip faces down, with the thumb apart and the outer fingers
+            // spread wider than their knuckles. Relax the grip thresholds while turning.
+            var littleTip = Joint(Bone.XRHand_LittleTip, Bone.Hand_PinkyTip);
+            float span = Vector3.Dot(tip - littleTip, across.normalized);
+            bool claw = !pinch && !fist && bent >= (wasClaw ? 2 : 3)
+                && Vector3.Dot(palmNormal, Vector3.down) > (wasClaw ? .5f : .65f)
+                && thumbGap > palmLength * (wasClaw ? .4f : .55f)
+                && span > across.magnitude * (wasClaw ? 1f : 1.15f);
             return new ToioMRSetup.HandContact
             {
                 point = (tip + thumbTip) * .5f,
                 tip = tip,
                 palm = (wrist + knuckle) * .5f,
+                palmForward = forward,
+                claw = claw,
+                fingersBent = bent >= 2 || curled >= 2,
                 fist = fist,
                 pinching = pinching,
                 down = pinching && previous is { pinching: false, fist: false }
