@@ -1,5 +1,5 @@
-import { traceDetour, type Pose } from "./motion"
-import type { Point } from "./simulation"
+import { traceDetour, type Pose } from "./motion.ts"
+import type { Point } from "./simulation.ts"
 
 // Two turning circles, plus a preferred gap between them for passing.
 export const clearance = 33

@@ -130,6 +130,7 @@ h1 span { font-size: 14px; color: var(--muted); letter-spacing: -.01em; font-wei
 .rover { cursor: grab }
 .rover:active { cursor: grabbing }
 .shell { filter: drop-shadow(0 1.6px 1.5px #01122180) }
+.rover[data-lit="true"] .cube { fill: currentColor; filter: drop-shadow(0 0 4px currentColor) }
 .mat .rover-label { fill: #f4f7fa; font-weight: 580; font-size: 5.5px }
 .mat .target-label { fill: currentColor; font-size: 5.4px; font-weight: 560 }
 .hints { height: 47px; font-size: 13px; color: #536477; gap: 24px }

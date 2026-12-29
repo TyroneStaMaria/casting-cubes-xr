@@ -127,10 +127,7 @@ namespace toio.Playground
                     if (!navigator.cube.isConnected) continue;
                     unclaimed.Add(navigator);
                     if (Mode == ConnectType.Real && bindByButton)
-                    {
-                        navigator.cube.TurnLedOn(40, 40, 40, 0);
                         navigator.cube.buttonCallback.AddListener(nameof(ToioManager), OnClaimButton);
-                    }
                     else ClaimNext();
                     if (Manager != session) return;
                 }

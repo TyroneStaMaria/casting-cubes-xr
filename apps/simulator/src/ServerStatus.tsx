@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { useEffect, useEffectEvent, useState } from "react"
 import { client } from "./client"
-import { snapshot, type Rover } from "./simulation"
+import { snapshot, type Rover } from "@casting-cubes/story/simulation"
 
 export function ServerStatus({ rovers }: { rovers: Rover[] }) {
   const [status, setStatus] = useState("Connecting")

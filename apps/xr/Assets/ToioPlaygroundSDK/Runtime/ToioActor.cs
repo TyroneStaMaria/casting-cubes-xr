@@ -35,6 +35,7 @@ namespace toio.Playground
         int? initialBattery;
         bool replaying;
         internal bool HasPosition { get; private set; }
+        internal bool Performing { get; private set; }
 
         internal int Battery
         {
@@ -72,7 +73,7 @@ namespace toio.Playground
             // A stationary cube can report its position before the user assigns its role.
             HasPosition = Cube.isGrounded && manager.board.Rect.Contains(new Vector2Int(Cube.x, Cube.y));
             if (!replaying) ApplyPose(Cube.pos, Cube.angle, HasPosition, Cube.isPressed);
-            SetColor(color);
+            Cube.TurnLedOff();
             onConnected.Invoke();
         }
 
@@ -136,7 +137,16 @@ namespace toio.Playground
 
         void OnCollisionDetected(Cube cube)
         {
-            if (!replaying && cube.isCollisionDetected) onCollision.Invoke();
+            if (replaying || !cube.isCollisionDetected) return;
+            if (Performing) Stop();
+            onCollision.Invoke();
+        }
+
+        internal void SetPerforming(bool value)
+        {
+            Performing = value;
+            if (value) SetColor(color);
+            else if (IsConnected) Cube.TurnLedOff();
         }
 
         public void SetColor(Color value)
@@ -144,7 +154,8 @@ namespace toio.Playground
             color = value;
             if (replaying || !IsConnected) return;
             Color32 led = value;
-            Cube.TurnLedOn(led.r, led.g, led.b, 0);
+            // The live editor can preview a color without leaving an idle role lit.
+            Cube.TurnLedOn(led.r, led.g, led.b, Performing ? 0 : 1000);
         }
 
         public void ApplyReplay(Vector2 dots, float heading, bool tracked, bool pressed)
@@ -184,6 +195,7 @@ namespace toio.Playground
         {
             movement?.Cancel();
             if (!replaying && IsConnected) Handle.Stop();
+            if (Performing) SetPerforming(false);
         }
 
         public UniTask MoveTo(Vector3 world) => Movement.MoveTo(world);

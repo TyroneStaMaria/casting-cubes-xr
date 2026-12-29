@@ -36,7 +36,7 @@ namespace toio.Playground.Editor
             connection = (ConnectType)EditorGUILayout.EnumPopup("Connection", connection);
             bind = EditorGUILayout.Toggle("Claim by button", bind);
             model = (GameObject)EditorGUILayout.ObjectField("Visual prefab", model, typeof(GameObject), false);
-            EditorGUILayout.HelpBox("Use a meter-scale model facing +Z. Leave it blank for the included hover bot.", MessageType.None);
+            EditorGUILayout.HelpBox("Optional meter-scale model facing +Z. Leave blank to keep the cube unobstructed.", MessageType.None);
             using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
             {
                 if (GUILayout.Button("Create playground scene", GUILayout.Height(32)) &&
@@ -174,7 +174,6 @@ namespace toio.Playground.Editor
             RenderSettings.ambientLight = new Color(.32f, .38f, .48f);
 
             var dark = Surface("Graphite", new Color32(19, 35, 52, 255), true);
-            var porcelain = Surface("Porcelain", new Color32(227, 238, 248, 255), true);
             var ink = Surface("Ink", Color.white);
             var sky = Surface("Lagoon", new Color32(0, 183, 202, 255));
             var orange = Surface("Tangerine", new Color32(255, 132, 65, 255));
@@ -198,23 +197,6 @@ namespace toio.Playground.Editor
                 actor.visual = Child("Visual", actor.transform);
                 var visual = actor.visual.transform;
                 if (model) PrefabUtility.InstantiatePrefab(model, visual);
-                else
-                {
-                    Part(visual, "Shell", PrimitiveType.Sphere, new Vector3(0, .047f, 0),
-                        new Vector3(.041f, .030f, .032f), porcelain);
-                    var face = Child("Face", visual).transform;
-                    face.localPosition = new Vector3(0, .047f, 0);
-                    face.localRotation = Quaternion.Euler(-62, 0, 0);
-                    Part(face, "Visor", PrimitiveType.Sphere, new Vector3(0, 0, .010f),
-                        new Vector3(.035f, .025f, .018f), dark);
-                    foreach (int side in new[] { -1, 1 })
-                    {
-                        Part(face, "Eye", PrimitiveType.Sphere, new Vector3(side * .006f, 0, .018f),
-                            new Vector3(.005f, .009f, .005f), accent);
-                        Part(visual, "Fin", PrimitiveType.Sphere, new Vector3(side * .020f, .044f, 0),
-                            new Vector3(.007f, .017f, .014f), accent);
-                    }
-                }
                 Part(visual, "Heading", PrimitiveType.Cube, new Vector3(0, .002f, .031f),
                     new Vector3(.006f, .002f, .014f), accent);
             }

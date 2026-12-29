@@ -212,6 +212,7 @@ namespace toio.Playground
             text.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
             text.alignment = center ? TextAnchor.MiddleCenter : TextAnchor.MiddleLeft;
             text.color = color;
+            text.supportRichText = false;
             text.text = value;
             text.raycastTarget = false;
             return text;
@@ -250,6 +251,44 @@ namespace toio.Playground
         {
             Label(text, content, Padding, y, Width - 2 * Padding, 62, 17, Color.white);
             y += 70;
+        }
+
+        // Reserve the same space for every passage so Next and Stop stay put.
+        // Long dialogue gets pages at reading size, including long custom openings.
+        public void Passage(string value, int page, Action<int> showPage)
+        {
+            var label = Label(value, content, Padding, y, Width - 2 * Padding, 238, 19, Color.white);
+            label.alignment = TextAnchor.UpperLeft;
+            if (label.preferredHeight <= 238)
+            {
+                y += 246;
+                return;
+            }
+
+            label.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 175);
+            var pages = new List<string>();
+            while (value.Length > 0)
+            {
+                int low = 1, high = value.Length;
+                while (low < high)
+                {
+                    int mid = (low + high + 1) / 2;
+                    label.text = value.Substring(0, mid);
+                    if (label.preferredHeight <= 175) low = mid;
+                    else high = mid - 1;
+                }
+                int space = low < value.Length ? value.LastIndexOf(' ', low) : -1;
+                if (space > low / 2) low = space;
+                if (low > 1 && char.IsHighSurrogate(value[low - 1])) low--;
+                pages.Add(value.Substring(0, low));
+                value = value.Substring(low).TrimStart();
+            }
+            page = Mathf.Clamp(page, 0, pages.Count - 1);
+            label.text = pages[page];
+            y += 183;
+            Row(("Prev text", page > 0 ? () => showPage(page - 1) : null, default),
+                ($"{page + 1} / {pages.Count}", null, default),
+                ("More text", page + 1 < pages.Count ? () => showPage(page + 1) : null, default));
         }
 
         public void Row(params (string label, Action action, Color accent)[] items)

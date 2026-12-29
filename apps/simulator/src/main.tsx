@@ -8,11 +8,11 @@ import {
 import { Playmat, RoverBody } from "./Playmat"
 import { ServerStatus } from "./ServerStatus"
 import { ActionLabel, StoryPanel } from "./StoryPanel"
-import { defaultSpeed } from "./motion"
+import { defaultSpeed } from "@casting-cubes/story/motion"
 import { useStory } from "./useStory"
 import {
   advance, limits, mat, occupied, onMat, resizeRovers, snapshot, stopAll, type Point, type Rover,
-} from "./simulation"
+} from "@casting-cubes/story/simulation"
 import "./style.css"
 import "./story.css"
 
@@ -78,7 +78,8 @@ function App() {
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     const editing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
     const space = event.code === "Space" && !editing
-    if ((space && story.busy) || (event.key === "Escape" && (story.busy || story.naming))) {
+    const active = story.busy || story.loading
+    if ((space && active) || (event.key === "Escape" && (active || story.ready || story.naming))) {
       event.preventDefault()
       stop()
     } else if (event.key === "Escape" && story.placement) {
@@ -104,7 +105,7 @@ function App() {
 
   function place(id: number, point: Point) {
     if (occupied(rovers, id, point)) {
-      if (story.run || rovers.some(r => r.motion)) stop()
+      if (rovers.some(r => r.motion)) stop()
       return
     }
     update(id, { ...point, status: "Idle" })
@@ -119,8 +120,7 @@ function App() {
     if (story.busy) return
     setRovers(resizeRovers(rovers, count))
     if (selection > count) select(1)
-    story.setPerformers(ids => ids.filter(id => id <= count))
-    story.clearError()
+    story.setPerformers(story.performers.filter(id => id <= count))
   }
 
   function reset() {
@@ -173,10 +173,10 @@ function App() {
               <Grid2x2 />Grid <span className="switch" />
             </button>
           </div>
-          <Playmat rovers={rovers} selected={selected} showGrid={showGrid} select={select}
+          <Playmat key={showStory ? "story" : "rovers"} rovers={rovers} selected={selected} showGrid={showGrid} select={select}
             teaching={showStory ? story : undefined} place={place} aim={aim} />
         </section>
-        {showStory && beat && (story.goal === undefined || story.run) ? (
+        {showStory && beat && (story.goal === undefined || story.playing || story.loading) ? (
           <div className="caption" role="status">
             <ActionLabel beat={beat} story={story} />
             <span>{beat.narration}</span>
@@ -184,11 +184,11 @@ function App() {
         ) : <div className="hints">
           {showStory ? <span role="status"><Hand />
             {story.preview ? `Previewing on ${story.roleFor(selection) ?? `Rover ${selection}`} · Esc to stop`
-              : story.run ? "Choosing the next story turn…"
+              : story.loading ? "Preparing the first turn…"
               : story.recording ? "Release to finish the demonstration or press Esc to cancel."
-              : story.draft?.movement.kind === "turn" ? "Drag the ring around the rover to teach a turn."
+              : story.draft?.movement.kind === "turn" ? "Drag the round handle around the cube to teach a turn."
               : story.draft?.movement.kind === "move" ? "Drag the rover along its heading to set the distance."
-              : story.draft ? "Drag a rover to teach a path. Hold still to pause."
+              : story.draft ? "Drag the cube to draw a path. Hold still to pause."
               : story.conflict ? "Landmarks need their own space. Choose another spot or press Esc to cancel."
               : story.placement ? `Tap the mat to place ${story.landmarks[story.placement.id]}. Press Esc to cancel.`
               : story.goal !== undefined ? `Next turn · ${story.landmarks[story.goal]}. Tap the same place to clear it.`

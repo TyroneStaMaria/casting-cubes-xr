@@ -4,6 +4,8 @@ import {
   RotateCcw, RotateCw, Route, Sparkles, Square, Trash2, Users, X,
 } from "lucide-react"
 import { storyTurns, type Primitive, type StoryBeat } from "@casting-cubes/contracts"
+import { Effect, Result } from "effect"
+import { client } from "./client"
 import { movementNames } from "./movementNames"
 import { blankMovement, describe, farmFable, type useStory } from "./useStory"
 
@@ -54,8 +56,8 @@ function MovementEditor({ story }: { story: Story }) {
           <div className="drawing">
             <Route />
             <strong>{recording ? "Recording…" : valid ? describe(shown) : "Draw on the playmat"}</strong>
-            <p>{!valid || recording ? "Drag a rover to show the path. Hold still to add a pause."
-              : "Preview your drawing or drag again to redraw."}</p>
+            <p>{!valid || recording ? "Drag the cube itself. Hold still to pause. Slight wobbles on straight paths are smoothed."
+              : "Preview your drawing or drag the cube again to redraw."}</p>
           </div>
         ) : (
           <div className="amount">
@@ -68,7 +70,7 @@ function MovementEditor({ story }: { story: Story }) {
               aria-label={turning ? "Turn angle" : "Travel distance"} onChange={e => setAmount(e.target.valueAsNumber)}
               style={{ backgroundSize: `${(amount + max) / (2 * max) * 100}% 100%` }} />
             <div className="row-heading"><span>{turning ? "Left" : "Backward"}</span><span>{turning ? "Right" : "Forward"}</span></div>
-            <p>{turning ? "Drag the ring on the mat or set an angle to turn in place." : "Drag the rover along its heading or set the distance above."}</p>
+            <p>{turning ? "Drag the round handle around the cube to turn in place, or set the angle above." : "Drag the rover along its heading or set the distance above."}</p>
           </div>
         )}
         <div className="name">
@@ -148,7 +150,7 @@ const proximityLabels = {
 export function ActionLabel({ beat, story }: { beat: StoryBeat; story: Story }) {
   return <div className="actors">
     {beat.actions.map(({ rover, primitives, departure, visit, proximity }) => {
-      const step = beat === story.run?.beat ? story.stepFor(rover) : undefined
+      const step = beat === story.playing ? story.stepFor(rover) : undefined
       const role = story.roleFor(rover)
       return (
         <strong key={rover} className={`actor rover-${rover}`}>
@@ -173,13 +175,14 @@ export function ActionLabel({ beat, story }: { beat: StoryBeat; story: Story }) 
 
 function StoryLog({ story }: { story: Story }) {
   const { history } = story
-  const current = story.run?.beat
+  const current = story.playing
+  const upcoming = story.ready?.beat
   const list = useRef<HTMLOListElement>(null)
   useEffect(() => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight
-  }, [history, current])
+  }, [history, current, upcoming])
   const beats = current ? [...history, current] : history
-  if (!beats.length) return <p>The AI is choosing how to begin…</p>
+  if (!beats.length && !upcoming) return <p>The AI is choosing how to begin…</p>
   return (
     <ol className="log scroll" ref={list} aria-label="Story so far">
       {beats.map((beat, i) => (
@@ -191,16 +194,46 @@ function StoryLog({ story }: { story: Story }) {
           <p>{beat.narration}</p>
         </li>
       ))}
+      {upcoming && <li className="upcoming">
+        <small className="turn-number">Up next · Turn {history.length + 1}</small>
+        <p>{upcoming.narration}</p>
+      </li>}
     </ol>
   )
 }
 
-function PerformerPicker({ story }: { story: Story }) {
-  const { performers, rovers, busy } = story
-  function choose(ids: number[]) {
-    story.setPerformers(ids)
-    story.clearError()
+function ShareSetup({ story }: { story: Story }) {
+  const [message, setMessage] = useState("")
+  const [sending, setSending] = useState(false)
+  const { text, isFarm, zones, library } = story
+  useEffect(() => { setMessage("") }, [text, zones, library])
+
+  async function share() {
+    if (library.length > 12) {
+      setMessage("Choose up to 12 movements for XR.")
+      return
+    }
+    setSending(true)
+    const payload = { story: text.trim(), farm: isFarm, zones, library }
+    const result = await Effect.runPromise(client.story.shareSetup({ payload }).pipe(
+      Effect.timeout("5 seconds"), Effect.result,
+    ))
+    setSending(false)
+    setMessage(Result.isSuccess(result) ? "On XR, choose Setup → Load browser."
+      : result.failure._tag === "StoryError" ? result.failure.message : "Can’t share. Check the server.")
   }
+
+  return <div className="row-heading">
+    <button className="tool" onClick={share} disabled={story.busy || sending || !text.trim() || story.needsGate}
+      title="Share the opening, landmarks and movements with the Unity playground">
+      {sending ? "Sharing…" : "Share with XR"}
+    </button>
+    <p role="status">{message}</p>
+  </div>
+}
+
+function PerformerPicker({ story }: { story: Story }) {
+  const { performers, rovers, busy, setPerformers: choose } = story
   return (
     <div className="performers" role="group" aria-label="Rovers for the next turn">
       <button disabled={busy} aria-pressed={!performers.length} onClick={() => choose([])}>Auto</button>
@@ -218,9 +251,10 @@ function PerformerPicker({ story }: { story: Story }) {
 }
 
 export function StoryPanel({ story, stop, reset }: { story: Story; stop: () => void; reset: () => void }) {
-  const { library, history, log, run, busy, error, finished } = story
+  const { library, history, log, playing, loading, ready, busy, error, turnError, finished } = story
   const [showLog, setShowLog] = useState(false)
-  const reading = !!run || (showLog && history.length > 0)
+  const reading = !!playing || (showLog && (loading || ready || history.length > 0))
+  const turn = `Turn ${history.length + 1} of ${storyTurns}`
 
   if (story.draft) return <div className="panel story"><MovementEditor story={story} /></div>
 
@@ -254,7 +288,7 @@ export function StoryPanel({ story, stop, reset }: { story: Story; stop: () => v
       <div className="collection">
         <div className="row-heading">
           {reading ? <h3><BookOpen />Story so far</h3> : <h3><Library />Movements <span>{library.length}</span></h3>}
-          {reading ? <button className="tool" disabled={!!run} onClick={() => setShowLog(false)}>Movements</button>
+          {reading ? <button className="tool" disabled={busy} onClick={() => setShowLog(false)}>Movements</button>
             : <div className="library-tools">
               {!!story.availablePresets.length && <button className="tool" disabled={busy} onClick={story.addPresets}
                 title={story.availablePresets.map(m => m.name).join(", ")}>Add presets</button>}
@@ -263,7 +297,7 @@ export function StoryPanel({ story, stop, reset }: { story: Story; stop: () => v
             </div>}
         </div>
         {reading ? <StoryLog story={story} /> : <LibraryList story={story} />}
-        {reading && !run && log.file && (
+        {reading && !playing && log.file && (
           <div className="row-heading">
             <p role="status" title={`logs/stories/${log.file.filename}`}
               className={log.status === "failed" ? "story-error" : undefined}>
@@ -272,25 +306,31 @@ export function StoryPanel({ story, stop, reset }: { story: Story; stop: () => v
             <button className="tool" onClick={log.download}><Download />Download log</button>
           </div>
         )}
-        {!reading && !!history.length && <button className="tool" onClick={() => setShowLog(true)}><BookOpen />Story so far</button>}
+        {!reading && !!library.length && <ShareSetup story={story} />}
+        {!reading && (!!history.length || !!ready) && <button className="tool" onClick={() => setShowLog(true)}><BookOpen />{history.length ? "Story so far" : "Read first turn"}</button>}
       </div>
       <div className="performance">
         <div role="status">
-          {run ? <p className="thinking">{!run.beat && <LoaderCircle />}
-            {run.beat ? "Playing" : "Choosing"} turn {history.length + 1} of {storyTurns}
-            {run.beat && run.beat.actions.length > 1 && ` · ${run.beat.actions.length} rovers`}</p>
-            : error ? <p className="story-error">{error}</p>
+          {playing ? <p className="thinking">{turn} · Playing
+            {playing.actions.length > 1 && ` · ${playing.actions.length} rovers`}</p>
+            : loading ? <p className="thinking"><LoaderCircle />{turn} · Preparing…</p>
+            : ready ? <p className="thinking">{turn} · Ready{ready.repeatsLast && " · Only the last move fits. Next repeats it."}</p>
+            : turnError || error ? <p className="story-error">{turnError ?? error}</p>
             : finished ? <p className="ending"><strong>The end</strong> · {storyTurns} of {storyTurns} turns complete</p>
             : story.needsGate ? <p>Place the Gate on the mat to play the farm story.</p>
-            : !library.length ? <p>Play all {storyTurns} turns in one go. Stop anytime.</p>
-            : <p>Turn {history.length + 1} of {storyTurns} · Pick who moves together.</p>}
+            : !library.length ? <p>Teach a movement, then cue one turn at a time.</p>
+            : <p>{turn} · Pick who moves together.</p>}
         </div>
-        {!run && !finished && !!library.length && <PerformerPicker story={story} />}
-        {run ? <button className="move cancel" onClick={stop}><Square fill="currentColor" />Stop story</button>
-          : finished ? <button className="move" disabled={busy} onClick={reset}><RotateCcw />Start over</button>
-          : <button className="move" disabled={!story.canPlay} onClick={() => { setShowLog(true); story.play() }}>
-            <Sparkles />{history.length ? "Continue story" : "Play story"}
-          </button>}
+        {!finished && !!library.length && <PerformerPicker story={story} />}
+        {finished ? <button className="move" disabled={busy} onClick={reset}><RotateCcw />Start over</button>
+          : <div className="edit-actions">
+            <button className="move" disabled={!story.canPlay} onClick={() => { setShowLog(true); story.play() }}>
+              <Play />{turnError ? "Retry" : ready || playing || loading ? "Next" : history.length ? "Prepare turn" : "Prepare story"}
+            </button>
+            <button className="reset" disabled={!playing && !loading && !ready} onClick={stop}>
+              <Square fill="currentColor" />Stop story
+            </button>
+          </div>}
       </div>
     </div>
   )

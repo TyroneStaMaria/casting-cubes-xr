@@ -34,7 +34,7 @@ namespace toio.Playground
 
         bool Begin(Command next, Vector3 world)
         {
-            if (IsMoving) actor.Stop();
+            if (IsMoving || actor.Performing) actor.Stop();
             if (!actor.CanMove) return false;
             if (next == Command.Rotate) Target = actor.MatPosition;
             else if (!SetTarget(world)) return false;

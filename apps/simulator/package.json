@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@casting-cubes/contracts": "workspace:*",
+    "@casting-cubes/story": "workspace:*",
     "@fontsource-variable/geist": "5.3.1",
     "effect": "4.2.1",
     "lucide-react": "1.91.0",

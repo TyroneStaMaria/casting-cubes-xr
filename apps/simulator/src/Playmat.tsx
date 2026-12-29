@@ -1,32 +1,16 @@
-import { memo, useId, useRef, type PointerEvent } from "react"
+import { memo, useRef, type PointerEvent } from "react"
 import { farmGate } from "@casting-cubes/contracts"
 import { X } from "lucide-react"
-import { placeAt, zoneSize, type Zone } from "./landmarks"
-import { addSample, localOffset, signedTurn, type Pose } from "./motion"
-import { bounded, distance, inside, limits, mat, onMat, positionZone, type Point, type Rover } from "./simulation"
+import { placeAt, zoneSize, type Zone } from "@casting-cubes/story/landmarks"
+import { addSample, localOffset, signedTurn, type Pose } from "@casting-cubes/story/motion"
+import { bounded, distance, inside, limits, mat, onMat, positionZone, type Point, type Rover } from "@casting-cubes/story/simulation"
 import type { useStory } from "./useStory"
 
 export function RoverBody() {
-  const paint = useId()
   return (
     <g>
-      <defs>
-        <linearGradient id={paint} x2="0" y2="1">
-          <stop stopColor="#fff" />
-          <stop offset="0.69" stopColor="#edf3f7" />
-          <stop offset="1" stopColor="#c1cfde" />
-        </linearGradient>
-      </defs>
-      <rect x="-11.5" y="-10.5" width="23" height="23" rx="6" fill="#8295a7" />
-      <rect x="-11.5" y="-11.5" width="23" height="22.5" rx="6" fill={`url(#${paint})`} />
-      <rect x="-12.4" y="-4.5" width="24.8" height="9" rx="2" fill="currentColor" />
-      <rect x="-10.5" y="-5.5" width="21" height="11" rx="3" fill={`url(#${paint})`} />
-      <rect x="-9" y="-8.5" width="18" height="13" rx="5" fill="#101e2c" />
-      <path d="M-7.8 -3Q-8 -7.5 -3 -7.5H3Q7 -7.5 7.8 -5Q0 -6 -7.8 -3" fill="#314454" />
-      {[-4, 4].map(x => (
-        <rect key={x} x={x - 1.45} y="-4.5" width="2.9" height="5.3" rx="1.45" fill="currentColor" />
-      ))}
-      <rect x="-3.3" y="6.4" width="6.6" height="1.7" rx=".85" fill="currentColor" />
+      <rect className="cube" x="-11" y="-11" width="22" height="22" rx="3" fill="#edf3f7" stroke="currentColor" />
+      <path d="M-3 -7h6" stroke="#425468" strokeWidth="1.5" strokeLinecap="round" />
     </g>
   )
 }
@@ -74,7 +58,7 @@ const placeColors = ["#ffac98", "#a3daa0", "#ffcf71", "#80d9ff"]
 const placeIds = [0, 1, 2, 3] as const
 
 function Landmarks({ story, occupied }: { story: ReturnType<typeof useStory>; occupied: (number | undefined)[] }) {
-  const { landmarks, busy, draft, goal, run, zones, placement } = story
+  const { landmarks, busy, draft, goal, playing, zones, placement } = story
   const preview = placement?.preview
   const visible = preview ? [...zones.filter(z => z.id !== preview.id), preview] : zones
   const { width, height, radius } = zoneSize
@@ -87,7 +71,7 @@ function Landmarks({ story, occupied }: { story: ReturnType<typeof useStory>; oc
           color={placeColors[id]}
           role="button" aria-label={`Guide next turn to ${landmarks[id]}`} aria-pressed={goal === id}
           aria-disabled={!enabled || story.finished} tabIndex={enabled && !story.finished ? 0 : -1}
-          data-active={run?.beat?.actions.some(a => a.departure === id || a.visit?.zone === id)}
+          data-active={playing?.actions.some(a => a.departure === id || a.visit?.zone === id)}
           onKeyDown={event => {
             if (event.key === "Enter" || event.key === " ") {
               event.preventDefault()
@@ -146,8 +130,8 @@ const Guide = memo(function Guide({ path, turning }: { path: Pose[]; turning: bo
         <circle r="24" fill="none" stroke="#adcadf" strokeDasharray="1 2" strokeWidth=".7" />
         <polyline points={ring.join(" ")} stroke={color} strokeWidth="1.4" fill="none" />
         <g data-handle="" transform={`rotate(${end.heading})`}>
-          <circle cx="24" r="4.2" fill={color} stroke="#172b3b" strokeWidth=".8" />
-          <path d="M23 -1.8L26 0 23 1.8Z" fill="#172b3b" />
+          <circle cx="24" r="5" fill={color} stroke="#172b3b" strokeWidth=".8" />
+          <path d="M22 -1L24 -3 26 -1M22 1L24 3 26 1" stroke="#172b3b" fill="none" strokeWidth="1" />
         </g>
       </g>
     )
@@ -283,6 +267,7 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
       rover, start: { x, y }, time: event.timeStamp, angle, turn,
     }
     if (teaching) {
+      teaching.discardTurn()
       if (draft?.kind === "move") teaching.setRecording({ ...draft, dots: 0 })
       else if (draft?.kind === "turn") teaching.setRecording({ ...draft, degrees: turn })
       else teaching.setRecording({
@@ -344,10 +329,11 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
   const above = displayed.map((r, i) => r.y + labelGap > (occupied[i] === undefined ? 350 : 341)
     || (!demonstration && r.y > 185 && displayed.some(other =>
       other.y > r.y && other.y - r.y < 60 && Math.abs(other.x - r.x) < 28)))
-  const performers = teaching?.run ? teaching.run.beat?.actions.map(a => a.rover)
-    : demonstration ? undefined : teaching?.performers
+  const speaking = teaching && (teaching.playing || teaching.loading || teaching.ready) ? teaching.beat : undefined
+  const lit = speaking?.actions.map(a => a.rover)
+  const performers = lit ?? (demonstration ? undefined : teaching?.performers)
   const playmat = (
-    <svg ref={board} className="mat" data-teaching={!!teaching} data-placing={!!placement}
+    <svg ref={board} className="mat" data-teaching={!!teaching} data-placing={!!placement} data-gesture={movement?.kind}
       viewBox={`${mat.x} ${mat.y} ${mat.width} ${mat.height}`}
       aria-label={teaching ? "Playmat. Place a landmark, tap it to guide the story, or drag a rover to teach a movement."
         : "Playmat. Drag a rover to place it or click the mat to choose a destination."}
@@ -368,7 +354,7 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
       {rovers.map(r => ((!teaching && r.id === selected.id) || r.status === "Moving") &&
         <Destination key={r.id} rover={r} />)}
       {displayed.map((r, i) => (
-        <g key={r.id} className={`rover rover-${r.id}`} data-rover={r.id}
+        <g key={r.id} className={`rover rover-${r.id}`} data-rover={r.id} data-lit={lit?.includes(r.id)}
           opacity={demonstration && r.id !== selected.id ? 0.3 : 1}
           transform={`translate(${r.x} ${r.y})`}>
           <circle r="17" fill="transparent" />

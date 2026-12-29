@@ -190,6 +190,9 @@ importers:
       '@casting-cubes/contracts':
         specifier: workspace:*
         version: link:../../libs/contracts
+      '@casting-cubes/story':
+        specifier: workspace:*
+        version: link:../../libs/story
       '@effect/platform-node':
         specifier: 4.2.1
         version: 4.2.1(effect@4.2.1)(redis@6.4.0)
@@ -212,6 +215,9 @@ importers:
       '@casting-cubes/contracts':
         specifier: workspace:*
         version: link:../../libs/contracts
+      '@casting-cubes/story':
+        specifier: workspace:*
+        version: link:../../libs/story
       '@fontsource-variable/geist':
         specifier: 5.3.1
         version: 5.3.1
@@ -249,6 +255,12 @@ importers:
       effect:
         specifier: 4.2.1
         version: 4.2.1
+
+  libs/story:
+    dependencies:
+      '@casting-cubes/contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
 packages:
 

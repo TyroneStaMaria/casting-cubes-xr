@@ -5,8 +5,8 @@ import {
 import { Effect, Result } from "effect"
 import { useRef, useState } from "react"
 import { client } from "./client"
-import type { Zone } from "./landmarks"
-import type { Pose } from "./motion"
+import type { Zone } from "@casting-cubes/story/landmarks"
+import type { Pose } from "@casting-cubes/story/motion"
 
 export type PlayingTurn = StoryResult & { start: SimulatorState }
 type Review = {

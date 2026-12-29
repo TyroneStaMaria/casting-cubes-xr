@@ -1,5 +1,5 @@
 import type { Visit } from "@casting-cubes/contracts"
-import { signedTurn, type Pose } from "./motion"
+import { signedTurn, type Pose } from "./motion.ts"
 
 // The drawn outlines and the planner use the same rounded rectangles in mat dots.
 export const zoneSize = { width: 70, height: 54, radius: 5 }

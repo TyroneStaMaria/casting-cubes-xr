@@ -6,14 +6,16 @@ namespace toio.Playground
     // All dimensions are meters so the preview and passthrough overlays agree.
     internal sealed class PlaygroundInk
     {
+        static readonly Color ZoneColor = new Color32(167, 191, 210, 255);
         readonly Material material;
         readonly ToioBoard board;
-        readonly LineRenderer beam, cursor, outline, lasso;
+        readonly LineRenderer beam, cursor, outline, lasso, storyPath;
         readonly LineRenderer[] corners = new LineRenderer[4];
         readonly LineRenderer[] stems = new LineRenderer[4], hoops = new LineRenderer[4];
         readonly LineRenderer pinGrip, pinHoop, pinStem;
         readonly MaterialPropertyBlock colors = new();
-        readonly Transform handles, pivot;
+        readonly Transform handles, pivot, storyZoneRoot;
+        readonly List<LineRenderer> storyZones = new();
         readonly List<(ToioActor actor, LineRenderer ring, LineRenderer guide,
                        LineRenderer target, LineRenderer drag)> selections = new();
 
@@ -29,6 +31,13 @@ namespace toio.Playground
             lasso = Line(board.transform, "Selection lasso", .003f, PlaygroundPanel.Mint);
             lasso.loop = true;
             lasso.transform.localPosition = Vector3.up * .004f;
+            storyPath = Line(board.transform, "Story path", .002f, PlaygroundPanel.Mint);
+            storyPath.numCapVertices = 2;
+            storyPath.transform.localPosition = Vector3.up * .0018f;
+            storyPath.enabled = false;
+            storyZoneRoot = new GameObject("Story zones").transform;
+            storyZoneRoot.SetParent(board.transform, false);
+            storyZoneRoot.localPosition = Vector3.up * .0012f;
             var half = board.SizeMeters * .5f;
             outline.positionCount = 4;
             outline.SetPositions(new[] {
@@ -230,6 +239,49 @@ namespace toio.Playground
                 Tint(target, color);
                 target.transform.localPosition = board.MatToLocal(dots) + Vector3.up * .003f;
                 target.transform.localScale = Vector3.one * (drag.enabled ? 1 : 1 + .13f * Mathf.Sin(Time.time * 6));
+            }
+        }
+
+        internal void StoryPath(IReadOnlyList<Vector2> points, Color color)
+        {
+            int count = points?.Count ?? 0;
+            if (count < 2)
+            {
+                storyPath.enabled = false;
+                storyPath.positionCount = 0;
+                return;
+            }
+            storyPath.enabled = true;
+            storyPath.positionCount = count;
+            for (int i = 0; i < count; i++)
+                storyPath.SetPosition(i, board.MatToLocal(points[i]));
+            Tint(storyPath, color);
+        }
+
+        internal void StoryZones(IReadOnlyList<Rect> zones)
+        {
+            int count = zones?.Count ?? 0;
+            while (storyZones.Count < count)
+            {
+                var line = Line(storyZoneRoot, "Story zone", .0015f, ZoneColor);
+                line.loop = true;
+                storyZones.Add(line);
+            }
+            for (int i = 0; i < storyZones.Count; i++)
+            {
+                var line = storyZones[i];
+                if (i >= count || zones[i].width <= 0 || zones[i].height <= 0)
+                {
+                    line.enabled = false;
+                    continue;
+                }
+                var zone = zones[i];
+                line.enabled = true;
+                line.positionCount = 4;
+                line.SetPosition(0, board.MatToLocal(new Vector2(zone.xMin, zone.yMin)));
+                line.SetPosition(1, board.MatToLocal(new Vector2(zone.xMax, zone.yMin)));
+                line.SetPosition(2, board.MatToLocal(new Vector2(zone.xMax, zone.yMax)));
+                line.SetPosition(3, board.MatToLocal(new Vector2(zone.xMin, zone.yMax)));
             }
         }
     }

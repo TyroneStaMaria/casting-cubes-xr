@@ -425,9 +425,8 @@ function ask<T>(run: (openai: OpenAI, signal: AbortSignal) => Promise<T>, fallba
 
 export function nextBeat(request: StoryRequest) {
   const turn = request.beatNumber ?? request.history.length + 1
-  const button = request.history.length ? "Continue story" : "Play story"
   return ask((openai, signal) => direct(openai, request, signal),
-    `Couldn’t generate turn ${turn}. Choose ${button} to retry this turn.`)
+    `Couldn’t generate turn ${turn}. Try again from the same point.`)
 }
 
 export function suggestNames(request: NameRequest) {

@@ -1,0 +1,218 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace toio.Playground
+{
+    // Driven by the performer's controls, after the manager updates the navigators.
+    internal sealed class StoryPlayback
+    {
+        const float SamplesPerSecond = 80;
+        const float Clearance = 33; // Same turning circles as the story planner.
+        readonly ToioManager manager;
+        readonly Dictionary<Cube, (ToioActor actor, StoryPose[] path)> parts = new();
+        int last;
+        float progress, previous, deadline, advanced, settled;
+
+        public StoryPlayback(ToioManager manager) => this.manager = manager;
+        public bool Active { get; private set; }
+
+        static StoryPose At(StoryPose[] path, int i) => path[Mathf.Min(i, path.Length - 1)];
+        static Vector2 Position(StoryPose p) => new(p.x, p.y);
+        static Vector2 Stopping(CubeHandle h) => new((float)h.stopXPred, (float)h.stopYPred);
+
+        public bool Begin(StoryTrack[] tracks, out string error)
+        {
+            Stop();
+            if (!manager || !manager.board || manager.Manager == null || manager.IsConnecting)
+                return Abort("Connect the cubes first.", out error);
+            if (tracks == null || tracks.Length == 0)
+                return Abort("No performers in this turn.", out error);
+            foreach (var actor in manager.actors)
+                if (actor && actor.Movement.IsMoving)
+                    return Abort("Stop moving cubes before playing.", out error);
+
+            last = 0;
+            foreach (var track in tracks)
+            {
+                if (track?.path == null || track.path.Length == 0 ||
+                    track.rover < 1 || track.rover > manager.actors.Length)
+                    return Abort("Invalid story track.", out error);
+                var actor = manager.actors[track.rover - 1];
+                if (!actor || !actor.CanMove || actor.Cube.isCollisionDetected)
+                    return Abort($"Check cube {track.rover} on the mat.", out error);
+                if (!parts.TryAdd(actor.Cube, (actor, track.path)))
+                    return Abort("Duplicate performer.", out error);
+
+                StoryPose prior = null;
+                foreach (var p in track.path)
+                {
+                    if (p == null || !float.IsFinite(p.x) || !float.IsFinite(p.y) || !float.IsFinite(p.heading) ||
+                        !manager.board.TryGetMatTarget(Position(p), out _))
+                        return Abort("Invalid route or outside the mat.", out error);
+                    // Travel can ease into a bend of up to 35 degrees in one sample.
+                    if (prior != null)
+                    {
+                        float step = (Position(p) - Position(prior)).sqrMagnitude;
+                        if (step > 1.01f || Mathf.Abs(p.heading - prior.heading) > (step == 0 ? 3.6f : 35.01f))
+                            return Abort("Discontinuous story route.", out error);
+                    }
+                    prior = p;
+                }
+                var start = track.path[0];
+                if (Vector2.Distance(actor.MatPosition, Position(start)) > 8 ||
+                    Mathf.Abs(Mathf.DeltaAngle(actor.Heading, start.heading)) > 20)
+                    return Abort($"Cube {track.rover} moved. Refresh the turn.", out error);
+                last = Mathf.Max(last, track.path.Length - 1);
+            }
+
+            foreach (var (actor, path) in parts.Values)
+            {
+                if (!Clear(actor, actor.MatPosition, actor.MatPosition))
+                    return Abort("Move the cubes clear of each other and blocks.", out error);
+                for (int i = 0; i < path.Length; i++)
+                    if (!Clear(actor, Position(path[Mathf.Max(0, i - 1)]), Position(path[i]), i))
+                        return Abort("The story route is blocked.", out error);
+            }
+
+            progress = settled = 0;
+            advanced = previous = Time.unscaledTime;
+            deadline = previous + 4 + 2.5f * last / SamplesPerSecond;
+            foreach (var (actor, _) in parts.Values) actor.SetPerforming(true);
+            Active = true;
+            error = null;
+            return true;
+        }
+
+        // Check each synchronized segment, including stationary and unclaimed peers.
+        // During playback check actual positions through the SDK's predicted stop.
+        bool Clear(ToioActor actor, Vector2 from, Vector2 to, int sample = -1)
+        {
+            if (!manager.board.TryGetMatTarget(from, out _) || !manager.board.TryGetMatTarget(to, out _))
+                return false;
+            var point = new MathUtils.Vector(to.x, to.y);
+            foreach (var wall in actor.Navigator.Walls())
+                if (wall.DistToPoint_TruncatedByEnds(point) < actor.Navigator.avoid.margin + wall.margin)
+                    return false;
+            foreach (var peer in manager.Manager.navigators)
+            {
+                var cube = peer.cube;
+                if (cube == actor.Cube || !cube.isConnected || !cube.isGrounded) continue;
+                var a = cube.pos;
+                var b = a;
+                if (sample < 0) b = Stopping(peer.handle);
+                else if (parts.TryGetValue(cube, out var part))
+                {
+                    // Before launch use the planned segment. Once moving, start at the live pose.
+                    if (!Active) a = Position(At(part.path, Mathf.Max(0, sample - 1)));
+                    b = Position(At(part.path, sample));
+                }
+                var separation = from - a;
+                var change = to - b - separation;
+                float t = change.sqrMagnitude == 0 ? 0 :
+                    Mathf.Clamp01(-Vector2.Dot(separation, change) / change.sqrMagnitude);
+                if ((separation + change * t).sqrMagnitude < Clearance * Clearance) return false;
+            }
+            return true;
+        }
+
+        public bool Tick(out string error)
+        {
+            error = null;
+            if (!Active) return false;
+            float now = Time.unscaledTime;
+            if (now > deadline || now - advanced > 2 || now - previous > .5f)
+                return Abort("Story movement timed out.", out error);
+
+            bool advance = true, arrived = progress >= last;
+            foreach (var (actor, path) in parts.Values)
+            {
+                if (!actor || !actor.CanMove || !actor.Performing || actor.Cube.isCollisionDetected)
+                    return Abort("Story interrupted. Check the cubes.", out error);
+                var goal = At(path, (int)progress);
+                float gap = Vector2.Distance(actor.MatPosition, Position(goal));
+                float turn = Mathf.Abs(Mathf.DeltaAngle(actor.Heading, goal.heading));
+                if (gap > 28 || turn > 100 || !Clear(actor, actor.MatPosition, Stopping(actor.Handle)))
+                    return Abort("Cube off route or blocked.", out error);
+                // Slow the shared clock for the slowest cube. Never skip a spin to catch up.
+                if (gap > 16 || turn > 55) advance = false;
+                if (gap > 5 || turn > 8) arrived = false;
+            }
+
+            if (arrived)
+            {
+                if (settled == 0)
+                {
+                    foreach (var (actor, _) in parts.Values) actor.Handle.Stop();
+                    settled = now;
+                }
+                if (now - settled < .2f) return false;
+                Active = false; // Keep this turn lit for the speaker.
+                return true;
+            }
+            settled = 0;
+            if (!manager.Manager.synced) return false;
+            if (advance && progress < last)
+            {
+                progress = Mathf.Min(last, progress + Mathf.Min(.075f, now - previous) * SamplesPerSecond);
+                advanced = now;
+            }
+            previous = now;
+            // A block or another cube may have moved onto the route since Begin.
+            foreach (var (actor, path) in parts.Values)
+                if (!Clear(actor, actor.MatPosition, Position(At(path, (int)progress)), (int)progress))
+                    return Abort("The story route is blocked.", out error);
+            foreach (var (actor, path) in parts.Values) Drive(actor, At(path, (int)progress));
+            return false;
+        }
+
+        void Drive(ToioActor actor, StoryPose goal)
+        {
+            var h = actor.Handle;
+            var delta = Position(goal) - Stopping(h);
+            float facing = (float)h.stopRadPred;
+            float turn = Mathf.DeltaAngle(facing * Mathf.Rad2Deg, goal.heading);
+            float travel = 0;
+            if (delta.sqrMagnitude > 9 && Mathf.Abs(turn) < 45)
+            {
+                // The signed projection drives backwards without turning the cube around.
+                travel = Vector2.Dot(delta, new Vector2(Mathf.Cos(facing), Mathf.Sin(facing)));
+                if (delta.sqrMagnitude > 25)
+                {
+                    float bearing = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
+                    turn = Mathf.DeltaAngle(facing * Mathf.Rad2Deg, bearing + (travel < 0 ? 180 : 0));
+                }
+            }
+
+            // Aim to close the error in 120 ms. Limit both wheels before the SDK
+            // applies its border check, avoiding its automatic dead-zone boost.
+            float arc = Mathf.Abs(turn) < 4 ? 0 : turn * Mathf.Deg2Rad * (float)CubeHandle.TireWidthDot / 2;
+            int limit = Mathf.Min(manager.DriveSpeed, actor.Cube.maxSpd);
+            float scale = Mathf.Max(.12f * (float)CubeHandle.VDotOverU, (Mathf.Abs(travel) + Mathf.Abs(arc)) / limit);
+            int Wheel(float dots)
+            {
+                int speed = Mathf.RoundToInt(dots / scale);
+                // A small correction in place still needs both motors to turn.
+                if (travel == 0 && speed != 0 && Mathf.Abs(speed) < actor.Cube.deadzone)
+                    return speed < 0 ? -actor.Cube.deadzone : actor.Cube.deadzone;
+                return Mathf.Abs(speed) < actor.Cube.deadzone ? 0 : speed;
+            }
+            int left = Wheel(travel + arc), right = Wheel(travel - arc);
+            h.Move((left + right) * .5, left - right, 100);
+        }
+
+        bool Abort(string reason, out string error)
+        {
+            Stop();
+            error = reason;
+            return false;
+        }
+
+        public void Stop()
+        {
+            foreach (var (actor, _) in parts.Values)
+                if (actor && actor.Performing) actor.Stop();
+            parts.Clear();
+            Active = false;
+        }
+    }
+}

@@ -2,9 +2,9 @@ import {
   encounterRange, farmAnimals, farmGate, gateCount, maxRobots, maxSteps, minRobots, signalTurn, storyTurns,
   type Primitive, type Proximity, type SimulatorState, type StoryBeat, type StoryChange, type StoryRequest, type Visit,
 } from "@casting-cubes/contracts"
-import { crossedZones, distanceToPlace, facesPlace, placeAt, visitFor, zoneSize, type Zone } from "./landmarks"
-import { poseAt, signedTurn, trace, type Pose } from "./motion"
-import { clearance, closestPass, passing, routeAround } from "./routing"
+import { crossedZones, distanceToPlace, facesPlace, placeAt, visitFor, zoneSize, type Zone } from "./landmarks.ts"
+import { poseAt, signedTurn, trace, type Pose } from "./motion.ts"
+import { clearance, closestPass, passing, routeAround } from "./routing.ts"
 
 // Simple Position ID mat, in the same dots as the Unity Playground scene.
 export const mat = { x: 98, y: 142, width: 304, height: 216, margin: 22 }
@@ -191,7 +191,7 @@ function encounter(group: Plan[], rovers: Rover[], zones: readonly Zone[], focus
   return best
 }
 
-export function choicesFor(rovers: Rover[], library: Primitive[], history: StoryBeat[], farm = false,
+export function choicesFor(rovers: Rover[], library: readonly Primitive[], history: readonly StoryBeat[], farm = false,
   zones: readonly Zone[] = [], guidance?: StoryRequest["guidance"]) {
   const { goal, performers = [] } = guidance ?? {}
   const actors = performers.length ? rovers.filter(r => performers.includes(r.id)) : rovers

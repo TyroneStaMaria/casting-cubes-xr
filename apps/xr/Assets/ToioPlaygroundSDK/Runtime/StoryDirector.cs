@@ -1,0 +1,201 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Networking;
+
+namespace toio.Playground
+{
+    // Preparing a cue never gives the server control of the motors. Only Next can
+    // start a checked route, and only a successful arrival advances the session.
+    internal sealed class StoryDirector
+    {
+        const string EmptySession = "{\"history\":[],\"characters\":[]}";
+        internal const int Turns = 12;
+        readonly ToioManager manager;
+        readonly StoryPlayback playback;
+        readonly string service;
+        UnityWebRequest request;
+        StoryPose[] starts;
+
+        public StorySetup Setup { get; private set; } = StorySetup.Farm();
+        public StoryCue Last { get; private set; }
+        public StoryCue Ready { get; private set; }
+        public StoryCue Playing { get; private set; }
+        public readonly List<int> Performers = new();
+        public int Goal = -1;
+        public string Message { get; private set; }
+        public bool Loading => request != null;
+        public bool Finished => Last?.number == Turns;
+        public int Number => (Last?.number ?? 0) + 1;
+
+        public StoryDirector(ToioManager manager, string server)
+        {
+            this.manager = manager;
+            playback = new StoryPlayback(manager);
+            service = server.TrimEnd('/') + "/story/xr/";
+        }
+
+        public void Stop(string reason = null)
+        {
+            request?.Abort();
+            request?.Dispose();
+            request = null;
+            playback.Stop();
+            Playing = Ready = null;
+            starts = null;
+            Message = reason;
+        }
+
+        public void Reset(StorySetup setup = null)
+        {
+            Stop();
+            if (setup != null) Setup = setup;
+            Last = null;
+            Performers.Clear();
+            Goal = -1;
+        }
+
+        public void LoadSetup()
+        {
+            if (Loading || Playing != null) return;
+            Stop();
+            Send(null);
+        }
+
+        bool OnBoard(ToioActor actor) => actor && actor.CanMove && !actor.Movement.IsMoving &&
+            manager.board.TryGetMatTarget(actor.MatPosition, out _);
+
+        public void Prepare()
+        {
+            if (Loading || Playing != null || Ready != null || Finished) return;
+            if (Setup.library.Count == 0) { Stop("Teach a movement or add presets first."); return; }
+            if (manager.board.PlayableRect != new RectInt(120, 164, 260, 172))
+            {
+                Stop("Stories use the simple mat with a 22-dot margin.");
+                return;
+            }
+            if (manager.IsConnecting || manager.actors.Length is < 2 or > 6 ||
+                !Array.TrueForAll(manager.actors, OnBoard))
+            {
+                Stop("Connect and place all cubes inside the playable area first.");
+                return;
+            }
+            Message = null;
+            starts = Array.ConvertAll(manager.actors, a => new StoryPose
+            {
+                x = a.MatPosition.x, y = a.MatPosition.y, heading = a.Heading,
+            });
+            Send(new StoryRequest
+            {
+                setup = Setup, session = Last?.session ?? EmptySession,
+                rovers = starts, performers = Performers, goal = Goal,
+            });
+        }
+
+        void Send(StoryRequest body)
+        {
+            try
+            {
+                request = body == null ? UnityWebRequest.Get(service + "setup")
+                    : UnityWebRequest.Post(service + "prepare", JsonUtility.ToJson(body), "application/json");
+                request.timeout = body == null ? 10 : 120;
+                request.SendWebRequest();
+            }
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException or UriFormatException)
+            {
+                Stop("Check the Story Server address and connection.");
+            }
+        }
+
+        // Recheck the whole cast, including stationary characters that could now
+        // occupy a route. Ignore a few dots of stationary tracking noise.
+        bool Unchanged()
+        {
+            if (starts == null || manager.actors.Length != starts.Length || manager.IsConnecting) return false;
+            for (int i = 0; i < starts.Length; i++)
+            {
+                var actor = manager.actors[i];
+                var pose = starts[i];
+                if (!OnBoard(actor) || Vector2.Distance(actor.MatPosition, new Vector2(pose.x, pose.y)) > 4 ||
+                    Mathf.Abs(Mathf.DeltaAngle(actor.Heading, pose.heading)) > 8) return false;
+            }
+            return true;
+        }
+
+        public void Next()
+        {
+            if (Ready == null || Playing != null || Loading) return;
+            if (!Unchanged()) { Stop("A cube moved. Prepare this turn again."); return; }
+            if (!playback.Begin(Ready.tracks, out string error)) { Stop(error); return; }
+            Playing = Ready;
+            Ready = null;
+            starts = null;
+            Message = null;
+        }
+
+        // Refresh the panel when a cue, request or movement changes state.
+        public bool Tick()
+        {
+            if (Playing != null)
+            {
+                if (!Array.TrueForAll(manager.actors, a => a && a.CanMove))
+                    Stop("Lost a cube. Restore the cast and prepare again.");
+                else if (playback.Tick(out string error))
+                {
+                    Last = Playing;
+                    Playing = null;
+                    Performers.Clear();
+                    Goal = -1;
+                    if (Finished) playback.Stop();
+                    else Prepare();
+                }
+                else if (!string.IsNullOrEmpty(error)) Stop(error);
+                else return false;
+                return true;
+            }
+            if (starts != null && !Unchanged())
+            {
+                Stop("A cube moved. Prepare this turn again.");
+                return true;
+            }
+            if (request == null || !request.isDone) return false;
+            using var reply = request;
+            request = null;
+            try
+            {
+                var json = reply.downloadHandler.text;
+                if (reply.result != UnityWebRequest.Result.Success)
+                {
+                    string reason = reply.responseCode == 503 ? JsonUtility.FromJson<StoryError>(json)?.message : null;
+                    Stop(reason ?? "Check the story server and try again.");
+                }
+                else if (reply.method == UnityWebRequest.kHttpVerbGET)
+                {
+                    if (json.Trim() == "null") Stop("Use Share with XR in the browser first.");
+                    else
+                    {
+                        var setup = JsonUtility.FromJson<StorySetup>(json);
+                        if (setup?.library == null || setup.zones == null || string.IsNullOrWhiteSpace(setup.story))
+                            Stop("Could not read the browser setup.");
+                        else
+                        {
+                            Reset(setup);
+                            Message = "Loaded the opening, landmarks and movements.";
+                        }
+                    }
+                }
+                else
+                {
+                    Ready = JsonUtility.FromJson<StoryCue>(json);
+                    if (Ready?.number != Number || string.IsNullOrWhiteSpace(Ready.narration) ||
+                        string.IsNullOrEmpty(Ready.session) || Ready.cast?.Length != manager.actors.Length ||
+                        Ready.landmarks?.Length != 4 || Ready.tracks == null || Ready.tracks.Length == 0 ||
+                        Array.Exists(Ready.tracks, t => t == null || t.rover < 1 || t.rover > manager.actors.Length))
+                        Stop("Invalid cue. Prepare this turn again.");
+                }
+            }
+            catch (ArgumentException) { Stop("Could not read the story reply. Try again."); }
+            return true;
+        }
+    }
+}

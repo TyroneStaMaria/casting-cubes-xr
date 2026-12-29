@@ -212,6 +212,45 @@ export type NameRequest = typeof NameRequest.Type
 export const NameSuggestions = Schema.Struct({ names: Schema.Array(Name).check(Schema.isBetweenLength(3, 3)) })
 const StoryError = Schema.Struct({ _tag: Schema.Literal("StoryError"), message: Schema.String }).pipe(HttpApiSchema.status(503))
 
+// A browser can share the opening and demonstrations. Poses and permissions to
+// move always come from the local Unity playground.
+const XrSetup = Schema.Struct({
+  story: StoryRequest.fields.story,
+  farm: Schema.Boolean,
+  library: Schema.Array(Primitive).check(Schema.isBetweenLength(1, 12)),
+  zones: Schema.Array(Schema.Struct({ id: ZoneId, x: Schema.Int, y: Schema.Int })).check(Schema.isMaxLength(4)),
+})
+export type XrSetup = typeof XrSetup.Type
+
+// Keep the optional fields in memories intact across Unity JsonUtility round trips.
+// Unity adopts this proposed session only after all the performers have arrived.
+const XrSession = Schema.fromJsonString(Schema.Struct({
+  history: Schema.Array(StoryBeat).check(Schema.isMaxLength(storyTurns)),
+  characters: Schema.Array(CharacterMemory).check(Schema.isMaxLength(maxRobots)),
+  cast: Schema.optional(Cast),
+  landmarks: Schema.optional(LandmarkNames),
+  purposes: Schema.optional(LandmarkNames),
+}))
+const XrPose = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, heading: Schema.Finite })
+const XrRequest = Schema.Struct({
+  setup: XrSetup,
+  session: XrSession,
+  rovers: Schema.Array(XrPose).check(Schema.isBetweenLength(minRobots, maxRobots)),
+  performers: RoverIds,
+  goal: Schema.Literals([-1, 0, 1, 2, 3]),
+})
+export type XrRequest = typeof XrRequest.Type
+const XrCue = Schema.Struct({
+  number: Schema.Int,
+  narration: StoryBeat.fields.narration,
+  cast: Cast,
+  landmarks: LandmarkNames,
+  tracks: Schema.Array(Schema.Struct({
+    rover: RoverId, primitives: Sequence, path: Schema.Array(XrPose),
+  })).check(Schema.isBetweenLength(1, maxRobots)),
+  session: XrSession,
+})
+
 const story = HttpApiGroup.make("story").add(
   HttpApiEndpoint.post("next", "/story/next", {
     payload: StoryRequest,
@@ -223,6 +262,11 @@ const story = HttpApiGroup.make("story").add(
     payload: NameRequest,
     success: NameSuggestions,
     error: StoryError,
+  }),
+  HttpApiEndpoint.put("shareSetup", "/story/xr/setup", { payload: XrSetup, error: StoryError }),
+  HttpApiEndpoint.get("loadSetup", "/story/xr/setup", { success: Schema.NullOr(XrSetup) }),
+  HttpApiEndpoint.post("prepareXr", "/story/xr/prepare", {
+    payload: XrRequest, success: XrCue, error: StoryError,
   }),
 )
 

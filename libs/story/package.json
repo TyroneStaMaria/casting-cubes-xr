@@ -1,0 +1,11 @@
+{
+  "name": "@casting-cubes/story",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@casting-cubes/contracts": "workspace:*"
+  }
+}

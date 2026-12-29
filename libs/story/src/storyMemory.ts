@@ -1,16 +1,16 @@
 import { encounterRange, type CharacterMemory, type StoryBeat, type StoryResult } from "@casting-cubes/contracts"
-import { placeAt, type Zone } from "./landmarks"
-import { distance, type Rover } from "./simulation"
+import { placeAt, type Zone } from "./landmarks.ts"
+import { distance, type Rover } from "./simulation.ts"
 
 export type StorySession = {
-  history: StoryBeat[]
-  characters: CharacterMemory[]
+  history: readonly StoryBeat[]
+  characters: readonly CharacterMemory[]
   cast?: readonly string[]
   landmarks?: readonly string[]
   purposes?: readonly string[]
 }
 
-export function commitTurn(session: StorySession, turn: StoryResult, rovers: Rover[], zones: Zone[], landmarks: readonly string[]) {
+export function commitTurn(session: StorySession, turn: StoryResult, rovers: Rover[], zones: readonly Zone[], landmarks: readonly string[]) {
   const { actions, narration, plot, gateSignal, change, perspectives, words } = turn
   const poses = new Map(rovers.map(r => [r.id, r]))
   if (actions.some(a => poses.get(a.rover)?.status !== "Arrived")) return

@@ -92,6 +92,7 @@ namespace toio.Playground.Editor
             AddIfMissing("uses-permission", "android.permission.BLUETOOTH_SCAN",
                 new XAttribute(android + "usesPermissionFlags", "neverForLocation"));
             AddIfMissing("uses-permission", "android.permission.BLUETOOTH_CONNECT");
+            AddIfMissing("uses-permission", "android.permission.INTERNET");
             AddIfMissing("uses-feature", "android.hardware.bluetooth_le", new XAttribute(android + "required", true));
 
             var activity = manifest.Descendants("activity").Single(node =>

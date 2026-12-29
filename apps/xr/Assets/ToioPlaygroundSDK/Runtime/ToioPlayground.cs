@@ -15,6 +15,8 @@ namespace toio.Playground
         public ToioRecorder recorder;
         public ToioObstacle blockPrefab;
         public Material lineMaterial;
+        [Tooltip("Story backend URL. On a Quest development build, use adb reverse for localhost.")]
+        public string storyServer = "http://127.0.0.1:3000";
 
         bool setupPage, editingBlocks, wasAligned, wasReplaying, wasRecording;
         int corner;
@@ -24,6 +26,7 @@ namespace toio.Playground
         PlaygroundInk ink;
         MatPlacement placement;
         CubeGesture gesture;
+        StoryControls story;
         string feedback;
         float feedbackUntil, nextStatus;
         ToioBoard Board => manager.board;
@@ -34,6 +37,7 @@ namespace toio.Playground
             panel = new PlaygroundPanel(transform, manager.actors);
             ink = new PlaygroundInk(transform, Board, lineMaterial);
             gesture = new CubeGesture(Board, manager.actors, Notify);
+            story = new StoryControls(manager, storyServer, panel, ink, BuildPanel, Notify);
             setupPage = !setup.IsAligned;
             UpdateBoardVisibility();
             foreach (var actor in manager.actors)
@@ -59,6 +63,7 @@ namespace toio.Playground
         {
             wasRecording = recorder.IsRecording;
             if (!Playing) editingBlocks = false;
+            if (!Playing && story.Open) story.Close();
             if (!Playing || editingBlocks) gesture.Cancel();
             panel.Reset();
             if (placement is { SettingCenter: true })
@@ -110,6 +115,7 @@ namespace toio.Playground
                     BuildPanel();
                 }, setup.IsAligned ? Mint : default));
             }
+            else if (story.Open) story.Build();
             else
             {
                 panel.Section("01     CUBES");
@@ -126,11 +132,22 @@ namespace toio.Playground
                 }, editingBlocks ? Mint : default), ("Clear blocks", ClearBlocks, default));
                 panel.Row(("Align board", () => { Stop(); setupPage = true; setup.Status = ""; BuildPanel(); }, default),
                     ("Stop all", Stop, Amber));
-                panel.Section("03     SESSION");
-                panel.Row((recorder.IsRecording ? "Save" : "Record", Record, recorder.IsRecording ? Amber : default),
+                panel.Section("03     STORY & SESSION");
+                panel.Row(("Human-led", OpenStory, Mint),
+                    (recorder.IsRecording ? "Save" : "Record", Record, recorder.IsRecording ? Amber : default),
                     (recorder.IsReplaying ? "End replay" : "Replay", Replay, recorder.IsReplaying ? Mint : default));
             }
             nextStatus = 0;
+        }
+
+        void OpenStory()
+        {
+            if (!Playing) { Notify("Finish replay before starting a story."); return; }
+            if (manager.actors.Length is < 2 or > 6) { Notify("Stories need two to six cube roles."); return; }
+            Stop();
+            gesture.Deselect();
+            editingBlocks = false;
+            story.Enter();
         }
 
         void ChangeSpeed(int step)
@@ -253,10 +270,17 @@ namespace toio.Playground
             placement?.Release();
             gesture?.Cancel();
             panel?.CancelInteraction();
+            if (story?.Open == true)
+            {
+                story.Stop("Stopped. Prepare again when ready.");
+                BuildPanel();
+            }
             manager.StopAll();
         }
 
         void OnApplicationPause(bool paused) { if (paused && manager) Stop(); }
+        void OnApplicationFocus(bool focused) { if (!focused && story?.Open == true) Stop(); }
+        void OnDisable() { if (story?.Open == true) story.Close(); }
 
         void LateUpdate()
         {
@@ -268,12 +292,14 @@ namespace toio.Playground
             }
             if (!ToioMRSetup.OnHeadset && Keyboard.current?.spaceKey.wasPressedThisFrame == true) Stop();
             panel.Place(setup);
+            if (story.Open) story.Tick();
             ProcessPointer();
-            ink.Destination(gesture, Playing);
+            ink.Destination(gesture, Playing && !story.Open);
             if (Time.unscaledTime >= nextStatus)
             {
                 nextStatus = Time.unscaledTime + .1f;
                 string status = recorder.IsReplaying ? "Playback   /   motors disconnected" : manager.Status;
+                if (story.Open) status = "Human-led   /   " + status;
                 if (recorder.IsRecording) status = "Recording   /   " + status;
                 panel.SetText(status, Hint(), feedbackUntil > Time.unscaledTime ? feedback : null, Board);
             }
@@ -313,6 +339,7 @@ namespace toio.Playground
                     : "Choose an alignment method for your Position ID mat.";
             }
             if (recorder.IsReplaying) return "Showing recorded poses. Connect again after replay.";
+            if (story.Open) return feedbackUntil > Time.unscaledTime ? feedback : story.Hint();
             if (editingBlocks) return "Select a spot to add a block or an existing block to remove it.";
             if (gesture.Dragging) return ToioMRSetup.OnHeadset
                 ? "Open your hand to move. A red target cancels the whole move."
@@ -334,9 +361,20 @@ namespace toio.Playground
             var aimingHand = setup.PointerLeft ? setup.LeftHand : setup.RightHand;
             bool nearGrab = placement != null && (placement.SettingCenter
                 ? placement.PinNear(aimingHand) : placement.NearHandle(aimingHand));
-            bool overMenu = !gesture.Active && placement?.Dragging != true && placement?.HoldingPin != true &&
+            bool overMenu = !gesture.Active && !story.Capturing && placement?.Dragging != true && placement?.HoldingPin != true &&
                 panel.Point(setup, !nearGrab, out hit);
             bool usingMenu = overMenu && panel.Engaged;
+            if (story.Open && !panel.Visible)
+            {
+                story.Close();
+                BuildPanel();
+            }
+            if (story.Open && !usingMenu && (!overMenu || headset) && story.Point(setup, out var storyHit))
+            {
+                if (overMenu) panel.CancelInteraction();
+                ink.Pointer(setup, storyHit, true, true, null, Board.transform.up, story.Capturing);
+                return;
+            }
             // An idle aiming ray can cross the menu while the other hand works on the mat.
             if (headset && !usingMenu)
             {
@@ -356,7 +394,7 @@ namespace toio.Playground
                     ink.Pointer(setup, grab, true, true, placement, active: placement.Dragging);
                     return;
                 }
-                if (Playing && !editingBlocks && gesture.Update(setup, out var point))
+                if (Playing && !story.Open && !editingBlocks && gesture.Update(setup, out var point))
                 {
                     if (overMenu) panel.CancelInteraction();
                     ink.Pointer(setup, point, gesture.Active, true, null, Board.transform.up, gesture.Active);
@@ -392,7 +430,7 @@ namespace toio.Playground
                 return;
             }
 
-            if (Playing && !editingBlocks)
+            if (Playing && !story.Open && !editingBlocks)
             {
                 if (headset)
                 {

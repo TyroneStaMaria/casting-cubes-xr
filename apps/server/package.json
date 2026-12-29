@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@casting-cubes/contracts": "workspace:*",
+    "@casting-cubes/story": "workspace:*",
     "@effect/platform-node": "4.2.1",
     "effect": "4.2.1",
     "openai": "7.74.0"
