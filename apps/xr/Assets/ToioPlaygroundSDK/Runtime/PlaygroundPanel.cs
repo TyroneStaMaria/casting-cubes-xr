@@ -269,6 +269,17 @@ namespace toio.Playground
             y += 70;
         }
 
+        public void Cast(string[] roles, int performer)
+        {
+            for (int i = 0; i < roles.Length; i++)
+            {
+                bool active = performer == i + 1;
+                Label($"#{i + 1}  {roles[i]}", content, Padding + i % 2 * 160, y + i / 2 * 29,
+                    160, 29, 17, active ? Amber : Subtle, active);
+            }
+            y += 70;
+        }
+
         // Reserve the same space for every passage so Next and Stop stay put.
         // Long dialogue gets pages at reading size, including long custom openings.
         public void Passage(string value, int page, Action<int> showPage)
@@ -495,10 +506,10 @@ namespace toio.Playground
             return hit;
         }
 
-        MenuHit PickHand(ToioMRSetup setup, MatPlacement placement)
+        MenuHit PickHand(ToioMRSetup setup, MatPlacement placement, bool? capturedLeft)
         {
-            var left = Probe(setup.LeftHand, setup.LeftRay, ref leftHover, placement);
-            var right = Probe(setup.RightHand, setup.RightRay, ref rightHover, placement);
+            var left = Probe(capturedLeft == true ? null : setup.LeftHand, setup.LeftRay, ref leftHover, placement);
+            var right = Probe(capturedLeft == false ? null : setup.RightHand, setup.RightRay, ref rightHover, placement);
             if (!left.surface && !right.surface) return default;
             // An idle menu ray must not swallow a press on the mat.
             if (!left.Pressed && !right.Pressed && setup.Pressed) return default;
@@ -576,7 +587,7 @@ namespace toio.Playground
             grip.rectTransform.localScale = Vector3.one;
         }
 
-        public bool Point(ToioMRSetup setup, MatPlacement placement, out Vector3 hit)
+        public bool Point(ToioMRSetup setup, MatPlacement placement, out Vector3 hit, bool? capturedLeft = null)
         {
             hit = default;
             TouchNormal = default;
@@ -593,7 +604,7 @@ namespace toio.Playground
                     return true;
                 }
                 dragging = false;
-                var next = PickHand(setup, placement);
+                var next = PickHand(setup, placement, capturedLeft);
                 if (!next.surface || !Contains(next.surface, next.local))
                 {
                     CancelInteraction();

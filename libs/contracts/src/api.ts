@@ -78,14 +78,17 @@ const simulator = HttpApiGroup.make("simulator").add(
 
 const Name = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(40))
 const Sample = Schema.Struct({ x: Schema.Int, y: Schema.Int, ms: Schema.Int })
+const RoverIds = Schema.Array(RoverId).check(Schema.isMaxLength(maxRobots))
 export const maxSamples = 64
 
-// All primitives are relative to the actor. In a drawn path, X is forward and Y is right.
+// Solo paths are actor-relative. XR group drags share one offset in mat coordinates.
+// Unity serializes an unset array as [], so only nonempty members bind a group.
+const movement = { name: Name, members: Schema.optional(RoverIds) }
 export const Primitive = Schema.Union([
-  Schema.Struct({ name: Name, kind: Schema.Literal("move"), dots: Schema.Int }),
-  Schema.Struct({ name: Name, kind: Schema.Literal("turn"), degrees: Schema.Int }),
+  Schema.Struct({ ...movement, kind: Schema.Literal("move"), dots: Schema.Int }),
+  Schema.Struct({ ...movement, kind: Schema.Literal("turn"), degrees: Schema.Int }),
   Schema.Struct({
-    name: Name, kind: Schema.Literal("path"),
+    ...movement, kind: Schema.Literal("path"),
     samples: Schema.Array(Sample).check(Schema.isBetweenLength(2, maxSamples)),
   }),
 ])
@@ -136,7 +139,6 @@ const CharacterMemory = Schema.Struct({
 })
 export type CharacterMemory = typeof CharacterMemory.Type
 
-const RoverIds = Schema.Array(RoverId).check(Schema.isMaxLength(maxRobots))
 const action = {
   rover: RoverId,
   primitives: Sequence,

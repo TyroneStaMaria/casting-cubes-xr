@@ -16,11 +16,16 @@ namespace toio.Playground
         public string name, kind;
         public int dots, degrees;
         public StorySample[] samples;
+        public int[] members;
+
+        public bool Group => members is { Length: > 1 };
+        public bool Straight => kind == "path" && samples is { Length: 2 } && samples[1] is { ms: 0 };
 
         public string Description => kind switch
         {
             "turn" => $"Turn {(degrees < 0 ? "left" : "right")} {Math.Abs(degrees)}°",
             "move" => $"{(dots < 0 ? "Backward" : "Forward")} {Math.Abs(dots)} dots",
+            "path" when Straight => $"Straight   /   {Math.Sqrt(samples[1].x * samples[1].x + samples[1].y * samples[1].y):0} dots",
             _ => $"Path   /   {samples[^1].ms / 1000f:0.0} s"
         };
     }
@@ -28,8 +33,17 @@ namespace toio.Playground
     [Serializable]
     internal sealed class StoryZone
     {
+        public const int Radius = 5;
         public int id, x, y;
         public UnityEngine.Rect Bounds => new(x - 35, y - 27, 70, 54);
+
+        // Match the rounded outline, including points on its boundary.
+        public bool Contains(UnityEngine.Vector2 center)
+        {
+            float dx = Math.Max(0, Math.Abs(center.x - x) - Bounds.width / 2 + Radius);
+            float dy = Math.Max(0, Math.Abs(center.y - y) - Bounds.height / 2 + Radius);
+            return dx * dx + dy * dy <= Radius * Radius;
+        }
     }
 
     [Serializable]
@@ -63,6 +77,11 @@ namespace toio.Playground
     internal sealed class StoryRover : StoryPose
     {
         public int id;
+
+        public static StoryRover From(ToioActor actor, int id) => new()
+        {
+            id = id, x = actor.MatPosition.x, y = actor.MatPosition.y, heading = actor.Heading,
+        };
     }
 
     [Serializable]
@@ -81,6 +100,30 @@ namespace toio.Playground
         public StoryRover[] rovers;
         public List<int> performers;
         public int goal;
+    }
+
+    [Serializable]
+    internal sealed class DirectionRequest
+    {
+        public StoryRover[] rovers, arrival;
+        public string session;
+    }
+
+    [Serializable]
+    internal sealed class StoryDirection
+    {
+        [Serializable]
+        public sealed class SuggestedSpot
+        {
+            public int x, y;
+            public UnityEngine.Vector2 Position => new(x, y);
+        }
+
+        public int number, total, rover, goal;
+        public SuggestedSpot spot;
+        public string direction, narration, session;
+        public string[] cast, landmarks;
+        public StoryZone[] zones;
     }
 
     [Serializable]

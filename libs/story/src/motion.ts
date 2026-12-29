@@ -107,6 +107,12 @@ export function trace({ x, y, heading }: Pose, movement: Primitive) {
   } else if (movement.kind === "move") {
     const dots = movement.dots
     append(x + dots * cos, y + dots * sin, 0, Math.abs(dots))
+  } else if (movement.members?.length) {
+    // Match the XR preview. Give every member the same time to face the
+    // displacement (up to a half turn), then translate in formation.
+    const offset = movement.samples[1]
+    append(x, y, signedTurn(Math.atan2(offset.y, offset.x) / rad - heading), Math.PI * 16)
+    append(x + offset.x, y + offset.y, 0, Math.hypot(offset.x, offset.y))
   } else {
     const { samples } = movement
     for (let i = 1; i < samples.length; i++) {

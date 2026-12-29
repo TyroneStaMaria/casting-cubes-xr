@@ -10,7 +10,9 @@ namespace toio.Playground
         static readonly Color ZoneColor = new Color32(167, 191, 210, 255);
         readonly Material material;
         readonly ToioBoard board;
-        readonly LineRenderer beam, cursor, outline, lasso, storyPath;
+        readonly LineRenderer beam, cursor, outline, lasso, turnCenter;
+        readonly List<LineRenderer> storyPaths = new();
+        readonly List<Vector2> turnArc = new();
         readonly LineRenderer ghost, nextLeg;
         readonly RectTransform waypointLabels;
         readonly List<RectTransform> labels = new();
@@ -21,6 +23,9 @@ namespace toio.Playground
         readonly MaterialPropertyBlock colors = new();
         readonly Transform handles, pivot, storyZoneRoot;
         readonly List<LineRenderer> storyZones = new();
+        readonly List<(Image plate, Text label)> zoneLabels = new();
+        readonly List<Image> castMarkers = new();
+        Image suggestedSpot;
         readonly List<(ToioActor actor, LineRenderer ring, LineRenderer guide,
                        LineRenderer target, LineRenderer drag)> selections = new();
 
@@ -36,10 +41,8 @@ namespace toio.Playground
             lasso = Line(board.transform, "Selection lasso", .003f, PlaygroundPanel.Mint);
             lasso.loop = true;
             lasso.transform.localPosition = Vector3.up * .004f;
-            storyPath = Line(board.transform, "Story path", .002f, PlaygroundPanel.Mint);
-            storyPath.numCapVertices = 2;
-            storyPath.transform.localPosition = Vector3.up * .0018f;
-            storyPath.enabled = false;
+            turnCenter = Ring(board.transform, "Turn center", .008f, .0025f, Color.white);
+            turnCenter.enabled = false;
             nextLeg = Line(board.transform, "Next leg", .002f, PlaygroundPanel.Amber);
             nextLeg.positionCount = 2;
             nextLeg.transform.localPosition = Vector3.up * .002f;
@@ -246,11 +249,15 @@ namespace toio.Playground
             selections.Add((actor, ring, guide, target, drag));
         }
 
-        public void Destination(CubeGesture gesture, bool aligned)
+        public void Destination(CubeGesture gesture, bool aligned, ToioActor requested, Vector2? destination, StoryPlayback manual)
         {
+            turnCenter.enabled = aligned && gesture.Turning;
+            if (turnCenter.enabled)
+                turnCenter.transform.localPosition = board.MatToLocal(gesture.Pivot) + Vector3.up * .027f;
             int count = aligned ? gesture.Lasso.Count : 0;
             bool valid = count > 0 && gesture.HasLoop();
-            if (count > 0) Tint(lasso, valid ? PlaygroundPanel.Mint : PlaygroundPanel.Amber);
+            var loopColor = gesture.Blocked ? Color.red : PlaygroundPanel.Mint;
+            if (count > 0) Tint(lasso, valid ? loopColor : PlaygroundPanel.Amber);
             int previous = lasso.positionCount;
             if (previous != count)
             {
@@ -264,19 +271,44 @@ namespace toio.Playground
                 Vector2 start = default;
                 bool selected = aligned && gesture.Selected.TryGetValue(rover, out start);
                 bool candidate = valid && rover.CanMove && gesture.Inside(rover.MatPosition);
-                ring.enabled = rover.IsTracked && (valid ? candidate : selected);
-                if (ring.enabled) Tint(ring, candidate ? PlaygroundPanel.Mint : rover.color);
-                drag.enabled = ring.enabled && gesture.Dragging;
-                target.enabled = drag.enabled || (selected && rover.Movement.IsMoving);
+                bool focus = rover == requested;
+                ring.enabled = rover.IsTracked && (valid ? candidate : selected || focus);
+                if (ring.enabled) Tint(ring, candidate ? loopColor : selected ? rover.color : PlaygroundPanel.Amber);
+                // The ghost already shows the leg from the last placed point.
+                drag.enabled = ring.enabled && !nextLeg.enabled && (gesture.Dragging || gesture.Turning);
+                var movingTo = focus ? destination : manual.Destination(rover);
+                target.enabled = drag.enabled || (selected && rover.Movement.IsMoving) || movingTo.HasValue;
                 if (!target.enabled) continue;
 
-                var dots = drag.enabled ? start + gesture.Offset : rover.Movement.Target;
+                if (gesture.Turning)
+                {
+                    StoryTeaching.DrawTurn(turnArc, start, rover.Heading, gesture.Degrees);
+                    SetLine(drag, turnArc, PlaygroundPanel.Mint);
+                    target.transform.localPosition = board.MatToLocal(turnArc[^1]) + Vector3.up * .004f;
+                    target.transform.localScale = Vector3.one * .3f;
+                    Tint(target, PlaygroundPanel.Amber);
+                    continue;
+                }
+                var route = gesture.Route?.Points;
+                bool routed = drag.enabled && route is { Count: > 1 };
+                var dots = drag.enabled ? start + (routed ? route[^1] : gesture.Offset)
+                    : movingTo ?? rover.Movement.Target;
                 var color = PlaygroundPanel.Amber;
                 if (drag.enabled)
                 {
-                    color = board.TryGetMatTarget(dots, out _) ? PlaygroundPanel.Mint : Color.red;
-                    drag.SetPosition(0, board.MatToLocal(start));
-                    drag.SetPosition(1, board.MatToLocal(dots));
+                    if (gesture.Blocked || !board.TryGetMatTarget(dots, out _)) color = Color.red;
+                    else if (!focus || gesture.HasDrag) color = PlaygroundPanel.Mint;
+                    drag.positionCount = routed ? route.Count : 2;
+                    if (routed)
+                    {
+                        for (int i = 0; i < route.Count; i++)
+                            drag.SetPosition(i, board.MatToLocal(start + route[i]));
+                    }
+                    else
+                    {
+                        drag.SetPosition(0, board.MatToLocal(start));
+                        drag.SetPosition(1, board.MatToLocal(dots));
+                    }
                     Tint(drag, color);
                 }
                 Tint(target, color);
@@ -298,31 +330,48 @@ namespace toio.Playground
             Tint(nextLeg, color);
         }
 
-        RectTransform Number(int index)
+        (Image, Text) Badge(string name, Vector2 size, int fontSize)
         {
-            var dot = new GameObject($"Point {index}", typeof(Image)).GetComponent<Image>();
-            dot.rectTransform.SetParent(waypointLabels, false);
-            dot.rectTransform.sizeDelta = new Vector2(52, 52);
-            dot.sprite = PlaygroundPanel.Disk();
-            dot.color = PlaygroundPanel.Mint;
-            var text = new GameObject("Number", typeof(Text)).GetComponent<Text>();
-            text.rectTransform.SetParent(dot.transform, false);
-            text.rectTransform.sizeDelta = dot.rectTransform.sizeDelta;
+            var plate = new GameObject(name, typeof(Image)).GetComponent<Image>();
+            plate.rectTransform.SetParent(waypointLabels, false);
+            plate.rectTransform.sizeDelta = size;
+            var text = new GameObject("Label", typeof(Text)).GetComponent<Text>();
+            text.rectTransform.SetParent(plate.transform, false);
+            text.rectTransform.sizeDelta = size;
             text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            text.fontSize = 34;
+            text.fontSize = fontSize;
             text.fontStyle = FontStyle.Bold;
             text.alignment = TextAnchor.MiddleCenter;
+            text.supportRichText = false;
             text.color = new Color32(14, 26, 40, 255);
-            text.text = index.ToString();
-            return dot.rectTransform;
+            return (plate, text);
         }
 
-        internal void StoryPath(IReadOnlyList<Vector2> points, Color color, bool numbered = false)
+        Image Number(int index)
+        {
+            var (dot, text) = Badge($"Point {index}", new Vector2(52, 52), 34);
+            dot.sprite = PlaygroundPanel.Disk();
+            dot.color = PlaygroundPanel.Mint;
+            text.text = index.ToString();
+            return dot;
+        }
+
+        void SetLine(LineRenderer line, IReadOnlyList<Vector2> points, Color color)
+        {
+            line.positionCount = points.Count;
+            for (int i = 0; i < points.Count; i++)
+                line.SetPosition(i, board.MatToLocal(points[i]));
+            Tint(line, color);
+        }
+
+        internal void StoryPath(IReadOnlyList<Vector2> points, Color color, bool numbered = false, int index = 0)
         {
             int count = points?.Count ?? 0;
+            if (index == 0)
+                foreach (var path in storyPaths) path.enabled = false;
             ghost.enabled = nextLeg.enabled = false;
             int markers = numbered ? count - 1 : 0;
-            while (labels.Count < markers) labels.Add(Number(labels.Count + 1));
+            while (labels.Count < markers) labels.Add(Number(labels.Count + 1).rectTransform);
             for (int i = 0; i < labels.Count; i++)
             {
                 labels[i].gameObject.SetActive(i < markers);
@@ -330,22 +379,72 @@ namespace toio.Playground
                 var p = board.MatToLocal(points[i + 1]);
                 labels[i].anchoredPosition = new Vector2(p.x, p.z) / waypointLabels.localScale.x;
             }
-            if (count < 2)
+            if (count < 2) return;
+            if (index == storyPaths.Count)
             {
-                storyPath.enabled = false;
-                storyPath.positionCount = 0;
-                return;
+                var line = Line(board.transform, "Story path", .002f, color);
+                line.numCapVertices = 2;
+                line.transform.localPosition = Vector3.up * .0018f;
+                storyPaths.Add(line);
             }
-            storyPath.enabled = true;
-            storyPath.positionCount = count;
-            for (int i = 0; i < count; i++)
-                storyPath.SetPosition(i, board.MatToLocal(points[i]));
-            Tint(storyPath, color);
+            storyPaths[index].enabled = true;
+            SetLine(storyPaths[index], points, color);
         }
 
-        internal void StoryZones(IReadOnlyList<Rect> zones)
+        internal void CastMarkers(int rover)
+        {
+            while (castMarkers.Count < selections.Count) castMarkers.Add(Number(castMarkers.Count + 1));
+            for (int i = 0; i < castMarkers.Count; i++)
+            {
+                var marker = castMarkers[i];
+                var actor = selections[i].actor;
+                marker.gameObject.SetActive(actor && actor.IsTracked);
+                if (!marker.gameObject.activeSelf) continue;
+                var point = board.MatToLocal(actor.MatPosition);
+                // This canvas lies flat. Negative local Z lifts the number above the cube.
+                marker.rectTransform.localPosition = new Vector3(point.x, point.z, -.028f) / waypointLabels.localScale.x;
+                marker.color = i + 1 == rover ? PlaygroundPanel.Amber : ZoneColor;
+            }
+        }
+
+        void RoundedZone(LineRenderer line, Rect zone)
+        {
+            const int radius = StoryZone.Radius;
+            line.positionCount = 20;
+            for (int corner = 0; corner < 4; corner++)
+            {
+                var center = new Vector2(corner < 2 ? zone.xMax - radius : zone.xMin + radius,
+                    corner is 0 or 3 ? zone.yMin + radius : zone.yMax - radius);
+                for (int j = 0; j <= 4; j++)
+                {
+                    float a = (corner - 1 + j / 4f) * Mathf.PI / 2;
+                    var point = center + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * radius;
+                    line.SetPosition(corner * 5 + j, board.MatToLocal(point));
+                }
+            }
+        }
+
+        internal void StoryZones(IReadOnlyList<Rect> zones, string[] names = null, int goal = -1, Vector2? spot = null)
         {
             int count = zones?.Count ?? 0;
+            if (spot.HasValue && !suggestedSpot)
+            {
+                var (spotPlate, center) = Badge("Suggested spot", new Vector2(46, 46), 36);
+                suggestedSpot = spotPlate;
+                suggestedSpot.sprite = PlaygroundPanel.Disk();
+                suggestedSpot.color = PlaygroundPanel.Amber;
+                center.text = "•";
+            }
+            if (suggestedSpot) suggestedSpot.gameObject.SetActive(spot.HasValue);
+            if (spot.HasValue)
+            {
+                var p = board.MatToLocal(spot.Value);
+                suggestedSpot.rectTransform.anchoredPosition = new Vector2(p.x, p.z) / waypointLabels.localScale.x;
+            }
+            if (names == null)
+                foreach (var marker in castMarkers) marker.gameObject.SetActive(false);
+            while (zoneLabels.Count < (names?.Length ?? 0)) zoneLabels.Add(Badge("Landmark", new Vector2(246, 48), 31));
+            foreach (var (plate, _) in zoneLabels) plate.gameObject.SetActive(names != null);
             while (storyZones.Count < count)
             {
                 var line = Line(storyZoneRoot, "Story zone", .0015f, ZoneColor);
@@ -362,6 +461,19 @@ namespace toio.Playground
                 }
                 var zone = zones[i];
                 line.enabled = true;
+                var color = goal == i ? PlaygroundPanel.Amber : ZoneColor;
+                Tint(line, color);
+                line.widthMultiplier = goal == i ? .0035f : .0015f;
+                if (names != null)
+                {
+                    RoundedZone(line, zone);
+                    var (plate, label) = zoneLabels[i];
+                    label.text = names[i];
+                    plate.color = color;
+                    var pos = board.MatToLocal(new Vector2(zone.center.x, zone.yMin - 9));
+                    plate.rectTransform.anchoredPosition = new Vector2(pos.x, pos.z) / waypointLabels.localScale.x;
+                    continue;
+                }
                 line.positionCount = 4;
                 line.SetPosition(0, board.MatToLocal(new Vector2(zone.xMin, zone.yMin)));
                 line.SetPosition(1, board.MatToLocal(new Vector2(zone.xMax, zone.yMin)));

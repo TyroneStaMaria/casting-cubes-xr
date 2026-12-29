@@ -11,9 +11,15 @@ namespace toio.Playground
         const double Rad = Math.PI / 180;
         const int MaxPoses = 60 * StoryPlayback.SamplesPerSecond + 1;
 
-        public static StoryPose[] Build(Vector2 start, float heading, StoryMovement movement)
+        public static StoryPose[] Build(Vector2 start, float heading, StoryMovement movement) =>
+            Valid(movement) ? Expand(start, heading, movement, default) : null;
+
+        public static StoryPose[] Drag(Vector2 start, float heading, IReadOnlyList<Vector2> offsets, bool group) =>
+            Expand(start, heading, null, offsets, group);
+
+        static StoryPose[] Expand(Vector2 start, float heading, StoryMovement movement,
+            IReadOnlyList<Vector2> offsets, bool group = false)
         {
-            if (!Valid(movement)) return null;
             var path = new List<StoryPose> { new() { x = start.x, y = start.y, heading = heading } };
             double x = start.x, y = start.y, facing = heading;
 
@@ -39,7 +45,30 @@ namespace toio.Playground
             }
 
             bool Turn(double degrees) => Append(x, y, degrees, Math.Abs(degrees) * Rad * 16);
+            if (movement == null)
+            {
+                for (int i = 1; i < offsets.Count; i++)
+                {
+                    var delta = offsets[i] - offsets[i - 1];
+                    double angle = ((Math.Atan2(delta.y, delta.x) / Rad - facing) % 360 + 540) % 360 - 180;
+                    // A shared first turn gives the entire formation time to line up.
+                    double duration = group && i == 1 ? Math.PI * 16 : Math.Abs(angle) * Rad * 16;
+                    var target = start + offsets[i];
+                    if (!Append(x, y, angle, duration) || !Append(target.x, target.y, 0, delta.magnitude)) return null;
+                }
+                return path.ToArray();
+            }
             if (movement.kind == "turn") return Turn(movement.degrees) ? path.ToArray() : null;
+
+            if (movement.Group)
+            {
+                // As in motion.ts, allow the same half-turn time for everyone
+                // before translating by the shared offset in mat coordinates.
+                var end = movement.samples[1];
+                double angle = ((Math.Atan2(end.y, end.x) / Rad - facing) % 360 + 540) % 360 - 180;
+                return Append(x, y, angle, Math.PI * 16) &&
+                    Append(x + end.x, y + end.y, 0, Math.Sqrt(end.x * end.x + end.y * end.y)) ? path.ToArray() : null;
+            }
 
             double cos = Math.Cos(heading * Rad), sin = Math.Sin(heading * Rad);
             if (heading % 90 == 0) { cos = Math.Round(cos); sin = Math.Round(sin); }
@@ -76,6 +105,7 @@ namespace toio.Playground
         static bool Valid(StoryMovement movement)
         {
             if (movement == null) return false;
+            if (movement.Group && (movement.members.Length < 2 || (movement.kind != "turn" && !movement.Straight))) return false;
             if (movement.kind == "turn") return movement.degrees is >= -360 and <= 360 and not 0;
             if (movement.kind == "move") return movement.dots is >= -150 and <= 150 and not 0;
             var samples = movement.samples;

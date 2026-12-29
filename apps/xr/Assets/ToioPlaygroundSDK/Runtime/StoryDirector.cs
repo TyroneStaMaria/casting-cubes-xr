@@ -9,7 +9,7 @@ namespace toio.Playground
     // and never commit a cue or prepare a new one.
     internal sealed class StoryDirector
     {
-        const string EmptySession = "{\"history\":[],\"characters\":[]}";
+        internal const string EmptySession = "{\"history\":[],\"characters\":[]}";
         internal const int Turns = 12;
         readonly ToioManager manager;
         readonly StoryPlayback playback;
@@ -99,11 +99,7 @@ namespace toio.Playground
             for (int i = 0; i < starts.Length; i++)
             {
                 if (!Present(i)) continue;
-                var actor = manager.actors[i];
-                starts[i] = new StoryRover
-                {
-                    id = i + 1, x = actor.MatPosition.x, y = actor.MatPosition.y, heading = actor.Heading,
-                };
+                starts[i] = StoryRover.From(manager.actors[i], i + 1);
             }
             var present = Array.FindAll(starts, pose => pose != null);
             if (present.Length == 0)

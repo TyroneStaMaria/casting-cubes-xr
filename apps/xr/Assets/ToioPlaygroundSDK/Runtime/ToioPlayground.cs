@@ -26,7 +26,10 @@ namespace toio.Playground
         PlaygroundInk ink;
         MatPlacement placement;
         CubeGesture gesture;
-        StoryControls story;
+        StoryPlayback manual;
+        IStoryControls story;
+        StoryControls human;
+        DirectedStory directed;
         string feedback;
         float feedbackUntil, nextStatus;
         ToioBoard Board => manager.board;
@@ -36,8 +39,10 @@ namespace toio.Playground
         {
             panel = new PlaygroundPanel(transform, manager.actors);
             ink = new PlaygroundInk(transform, Board, lineMaterial);
-            gesture = new CubeGesture(Board, manager.actors, Notify);
-            story = new StoryControls(manager, storyServer, panel, ink, BuildPanel, Notify);
+            manual = new StoryPlayback(manager);
+            gesture = new CubeGesture(Board, manager.actors, Notify, MoveSelection) { Route = new DragRoute() };
+            story = human = new StoryControls(manager, storyServer, panel, ink, BuildPanel, Notify);
+            directed = new DirectedStory(manager, storyServer, panel, ink, BuildPanel, Notify);
             setupPage = !setup.IsAligned;
             UpdateBoardVisibility();
             foreach (var actor in manager.actors)
@@ -53,10 +58,15 @@ namespace toio.Playground
             BuildPanel();
         }
 
+        void MoveSelection(Vector2 _)
+        {
+            if (!manual.BeginDrag(gesture, out var error)) Notify(error);
+        }
+
         void Notify(string message)
         {
             feedback = message;
-            feedbackUntil = Time.unscaledTime + 2;
+            feedbackUntil = message == null ? 0 : Time.unscaledTime + 2;
         }
 
         void BuildPanel()
@@ -119,8 +129,7 @@ namespace toio.Playground
             else
             {
                 panel.Section("01     CUBES");
-                panel.Row(("Connect", Connect, default), ("Teach path", () => OpenStory(true), default));
-                panel.Row(("Select all", () => gesture.Select(_ => true), default), ("Deselect", gesture.Deselect, default));
+                panel.Row(("Connect", Connect, default), ("Deselect", gesture.Deselect, default));
                 panel.Row(("Slower", () => ChangeSpeed(-ToioManager.SpeedStep), default),
                     ($"Speed {manager.DriveSpeed}", null, Mint),
                     ("Faster", () => ChangeSpeed(ToioManager.SpeedStep), default));
@@ -133,29 +142,23 @@ namespace toio.Playground
                 panel.Row(("Align board", () => { Stop(); setupPage = true; setup.Status = ""; BuildPanel(); }, default),
                     ("Stop all", Stop, Amber));
                 panel.Section("03     STORY & SESSION");
-                panel.Row(("Human-led", () => OpenStory(), Mint),
-                    (recorder.IsRecording ? "Save" : "Record", Record, recorder.IsRecording ? Amber : default),
+                panel.Row(("Human-led", () => OpenStory(human), Mint), ("LLM-led", () => OpenStory(directed), Mint));
+                panel.Row((recorder.IsRecording ? "Save" : "Record", Record, recorder.IsRecording ? Amber : default),
                     (recorder.IsReplaying ? "End replay" : "Replay", Replay, recorder.IsReplaying ? Mint : default));
             }
             nextStatus = 0;
         }
 
-        void OpenStory(bool path = false)
+        void OpenStory(IStoryControls mode)
         {
             if (!Playing) { Notify("Finish replay before starting a story."); return; }
-            if (manager.actors.Length == 0) { Notify("Assign a cube to teach a movement."); return; }
-            int pathActor = -1;
-            if (path)
-            {
-                if (gesture.Selected.Count == 1)
-                    pathActor = System.Array.FindIndex(manager.actors, a => a && a.CanMove && gesture.Selected.ContainsKey(a));
-                if (pathActor < 0) { Notify("Lasso one cube to teach a path."); return; }
-                if (story.LibraryFull) { Notify("Library full. Remove a movement in Human-led first."); return; }
-            }
+            if (mode == human && manager.actors.Length == 0) { Notify("Assign a cube to teach a movement."); return; }
             Stop();
-            gesture.Deselect();
             editingBlocks = false;
-            story.Enter(pathActor);
+            feedbackUntil = 0;
+            story = mode;
+            story.Enter(gesture);
+            gesture.Deselect();
         }
 
         void ChangeSpeed(int step)
@@ -275,20 +278,22 @@ namespace toio.Playground
 
         void Stop()
         {
+            manual?.Stop();
             placement?.Release();
             gesture?.Cancel();
             panel?.CancelInteraction();
             if (story?.Open == true)
             {
-                story.Stop("Stopped. Prepare again when ready.");
+                story.Stop(story == directed ? "Stopped. Retry when ready." : "Stopped. Prepare again when ready.");
                 BuildPanel();
             }
             manager.StopAll();
         }
 
         void OnApplicationPause(bool paused) { if (paused && manager) Stop(); }
-        void OnApplicationFocus(bool focused) { if (!focused && story?.Open == true) Stop(); }
-        void OnDisable() { if (story?.Open == true) story.Close(); }
+        void OnApplicationFocus(bool focused) { if (!focused && (story?.Open == true || manual?.Active == true)) Stop(); }
+        void OnEnable() { if (panel != null) BuildPanel(); }
+        void OnDisable() { manual?.Stop(); if (story?.Open == true) story.Close(); }
 
         void LateUpdate()
         {
@@ -301,13 +306,21 @@ namespace toio.Playground
             if (!ToioMRSetup.OnHeadset && Keyboard.current?.spaceKey.wasPressedThisFrame == true) Stop();
             panel.Place(setup);
             if (story.Open) story.Tick();
+            else if (manual.Active)
+            {
+                if (!Playing) manual.Stop();
+                else if (manual.Tick(out string error)) manual.FinishDrag();
+                else if (error != null) Notify(error);
+            }
             ProcessPointer();
-            ink.Destination(gesture, Playing && !story.Open);
+            setup.SweepUsesLeftHand = story.Selection?.SweepUsesLeftHand;
+            ink.Destination(story.Selection ?? gesture, Playing && (!story.Open || story.Selection != null),
+                directed.Requested, directed.Destination, manual);
             if (Time.unscaledTime >= nextStatus)
             {
                 nextStatus = Time.unscaledTime + .1f;
                 string status = recorder.IsReplaying ? "Playback   /   motors disconnected" : manager.Status;
-                if (story.Open) status = "Human-led   /   " + status;
+                if (story.Open) status = (story == directed ? "LLM-led   /   " : "Human-led   /   ") + status;
                 if (recorder.IsRecording) status = "Recording   /   " + status;
                 panel.SetText(status, Hint(), feedbackUntil > Time.unscaledTime ? feedback : null, Board);
             }
@@ -348,8 +361,11 @@ namespace toio.Playground
                     : "Choose an alignment method for your Position ID mat.";
             }
             if (recorder.IsReplaying) return "Showing recorded poses. Connect again after replay.";
-            if (story.Open) return feedbackUntil > Time.unscaledTime ? feedback : story.Hint();
+            if (story.Open) return !story.Capturing && feedbackUntil > Time.unscaledTime ? feedback : story.Hint();
             if (editingBlocks) return "Select a spot to add a block or an existing block to remove it.";
+            if (gesture.Dragging && gesture.Blocked) return "No clear route for the selection. Aim for another spot.";
+            if (gesture.Dragging && gesture.HasDrag && gesture.Route.Offset != gesture.Offset)
+                return "Target adjusted to make room. Check the rings before releasing.";
             if (gesture.Dragging) return ToioMRSetup.OnHeadset
                 ? "Open your hand to move. A red target cancels the whole move."
                 : "Release to move. A red target cancels the whole move.";
@@ -367,8 +383,11 @@ namespace toio.Playground
             bool headset = ToioMRSetup.OnHeadset;
             Vector3 hit = default;
             if (!headset && !setup.Held) placement?.Release();
-            bool overMenu = !gesture.Active && !story.Capturing && placement?.Dragging != true && placement?.HoldingPin != true &&
-                panel.Point(setup, placement, out hit);
+            // The free hand or a left click can stop a directed drag. Hovering
+            // over the panel must not swallow the right mouse button release.
+            bool allowMenu = !story.Capturing || directed.Capturing && (headset || setup.Pressed);
+            bool overMenu = !gesture.Active && allowMenu && placement?.Dragging != true && placement?.HoldingPin != true &&
+                panel.Point(setup, placement, out hit, directed.Selection?.ActiveLeftHand);
             bool usingMenu = overMenu && panel.Engaged;
             if (story.Open && !panel.Visible)
             {
@@ -380,7 +399,8 @@ namespace toio.Playground
             if (story.Open && !usingMenu && (!overMenu || headset) && story.Point(setup, out var storyHit)
                 && (!overMenu || story.Capturing || pinch))
             {
-                if (overMenu) panel.CancelInteraction();
+                // Keep the free fingertip armed as it approaches the Stop button.
+                if (overMenu && !directed.Capturing) panel.CancelInteraction();
                 ink.Pointer(setup, storyHit, true, true, null, Board.transform.up, story.Capturing);
                 return;
             }
@@ -421,6 +441,7 @@ namespace toio.Playground
                 {
                     placement?.Release();
                     gesture.Cancel();
+                    story.Selection?.Cancel();
                 }
                 if (!panel.Visible && editingBlocks)
                 {

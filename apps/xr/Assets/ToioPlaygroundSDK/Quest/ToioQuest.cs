@@ -10,7 +10,7 @@ namespace toio.Playground
     {
         ToioMRSetup setup;
         OVRHand left, right;
-        MaterialPropertyBlock fistTint;
+        MaterialPropertyBlock fistTint, clawTint, leftTint, rightTint;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Bootstrap()
@@ -28,10 +28,8 @@ namespace toio.Playground
             root.SetActive(false);
             var quest = root.AddComponent<ToioQuest>();
             quest.setup = setup;
-            // BasicHandMaterial's nearly black UV map masks Meta/Lit's base color.
-            quest.fistTint = new MaterialPropertyBlock();
-            quest.fistTint.SetTexture("_BaseMap", Texture2D.whiteTexture);
-            quest.fistTint.SetColor("_BaseColor", new Color32(35, 75, 65, 255));
+            quest.fistTint = HandTint(new Color32(35, 75, 65, 255));
+            quest.clawTint = HandTint(new Color32(98, 67, 32, 255));
             var cameraRig = Instantiate(setup.cameraRigPrefab, root.transform);
             var rig = cameraRig.GetComponent<OVRCameraRig>();
             var manager = cameraRig.GetComponent<OVRManager>();
@@ -52,6 +50,15 @@ namespace toio.Playground
             root.AddComponent<QuestAlignment>().Initialize(setup);
         }
 
+        static MaterialPropertyBlock HandTint(Color32 color)
+        {
+            // BasicHandMaterial's nearly black UV map masks Meta/Lit's base color.
+            var tint = new MaterialPropertyBlock();
+            tint.SetTexture("_BaseMap", Texture2D.whiteTexture);
+            tint.SetColor("_BaseColor", color);
+            return tint;
+        }
+
         OVRHand CreateHand(OVRHand.Hand side)
         {
             var hand = Instantiate(setup.handPrefab, transform).GetComponent<OVRHand>();
@@ -63,18 +70,23 @@ namespace toio.Playground
 
         void LateUpdate()
         {
-            setup.SubmitHandRays(ReadHand(left, ref setup.LeftHand), ReadHand(right, ref setup.RightHand));
+            setup.SubmitHandRays(ReadHand(left, ref setup.LeftHand, ref leftTint),
+                ReadHand(right, ref setup.RightHand, ref rightTint));
         }
 
-        Ray? ReadHand(OVRHand hand, ref ToioMRSetup.HandContact? contact)
+        Ray? ReadHand(OVRHand hand, ref ToioMRSetup.HandContact? contact, ref MaterialPropertyBlock applied)
         {
-            bool wasFist = contact?.fist == true;
             contact = ReadContact(hand, contact);
-            bool fist = contact?.fist == true;
-            if (fist != wasFist && hand.TryGetComponent<SkinnedMeshRenderer>(out var mesh))
-                mesh.SetPropertyBlock(fist ? fistTint : null);
+            // Keep the captured hand amber until teaching accepts the release.
+            bool sweeping = setup.SweepUsesLeftHand == (hand == left);
+            var tint = sweeping || contact?.claw == true ? clawTint : contact?.fist == true ? fistTint : null;
+            if (tint != applied && hand.TryGetComponent<SkinnedMeshRenderer>(out var mesh))
+            {
+                mesh.SetPropertyBlock(tint);
+                applied = tint;
+            }
 
-            if (contact is not { fist: false, claw: false } || !hand.IsPointerPoseValid) return null;
+            if (sweeping || contact is not { fist: false, claw: false } || !hand.IsPointerPoseValid) return null;
             var pose = hand.PointerPose;
             return new Ray(pose.position, pose.forward);
         }
@@ -108,12 +120,15 @@ namespace toio.Playground
             // the wrist in a fist. The tips can disappear under a closed hand.
             bool wasFist = previous?.fist == true;
             bool wasClaw = previous?.claw == true;
-            int bent = 0, curled = 0;
+            int bent = 0, curled = 0, extended = 0;
             void CountFinger(Vector3 middle, Vector3 distal)
             {
                 var direction = (distal - middle).normalized;
-                if (Vector3.Dot(direction, palmNormal) > (wasClaw ? .35f : .6f)) bent++;
-                if (Vector3.Dot(direction, forward) < (wasFist ? .1f : -.2f)) curled++;
+                float down = Vector3.Dot(direction, palmNormal);
+                float along = Vector3.Dot(direction, forward);
+                if (down > (wasClaw ? .35f : .6f)) bent++;
+                if (along < (wasFist ? .1f : -.2f)) curled++;
+                if (along > .75f && down < .35f) extended++;
             }
             CountFinger(Joint(Bone.XRHand_IndexIntermediate, Bone.Hand_Index2),
                 Joint(Bone.XRHand_IndexDistal, Bone.Hand_Index3));
@@ -151,6 +166,7 @@ namespace toio.Playground
                 palmForward = wasClaw && palmDown < .35f ? previous.Value.palmForward : forward,
                 claw = claw,
                 clawDown = claw && wasOpen,
+                fingersExtended = extended >= 3,
                 fist = fist,
                 pinching = pinching,
                 down = pinching && wasOpen

@@ -7,7 +7,8 @@ namespace toio.Playground
     internal sealed class StoryPlayback
     {
         internal const int SamplesPerSecond = 80;
-        const float Clearance = 33; // Same turning circles as the story planner.
+        internal const float Clearance = 33; // Same turning circles as the story planner.
+        const float SteeringLookahead = 24; // Mat dots, for steering only.
         readonly ToioManager manager;
         readonly Dictionary<Cube, (ToioActor actor, StoryPose[] path)> parts = new();
         int last;
@@ -20,16 +21,53 @@ namespace toio.Playground
         static Vector2 Position(StoryPose p) => new(p.x, p.y);
         static Vector2 Stopping(CubeHandle h) => new((float)h.stopXPred, (float)h.stopYPred);
 
+        public bool BeginDrag(CubeGesture gesture, out string error)
+        {
+            var offsets = gesture.Route.Points;
+            if (gesture.Blocked || offsets.Count < 2)
+                return Abort("No clear route. Drag again.", out error);
+            var tracks = new List<StoryTrack>();
+            foreach (var (actor, start) in gesture.Selected)
+            {
+                if (!actor || !actor.CanMove || Vector2.Distance(actor.MatPosition, start) > 4)
+                    return Abort("A selected cube moved. Drag again.", out error);
+                tracks.Add(new StoryTrack
+                {
+                    rover = System.Array.IndexOf(manager.actors, actor) + 1,
+                    path = StoryPreviewRoute.Drag(start, actor.Heading, offsets, gesture.Selected.Count > 1),
+                });
+            }
+            return Begin(tracks.ToArray(), out error);
+        }
+
+        public Vector2? Destination(ToioActor actor) =>
+            Active && actor.Cube != null && parts.TryGetValue(actor.Cube, out var part) ? Position(part.path[^1]) : null;
+
+        public void FinishDrag()
+        {
+            var moved = new List<ToioActor>();
+            foreach (var (actor, _) in parts.Values) moved.Add(actor);
+            Stop();
+            foreach (var actor in moved) actor.onArrived.Invoke();
+        }
+
         public bool BeginPreview(int actorIndex, StoryMovement movement, out string error)
         {
-            if (!manager || actorIndex < 0 || actorIndex >= manager.actors.Length)
-                return Abort("Select a valid cube first.", out error);
-            var actor = manager.actors[actorIndex];
-            if (!actor || !actor.IsTracked)
-                return Abort($"Check cube {actorIndex + 1} on the mat.", out error);
-            var path = StoryPreviewRoute.Build(actor.MatPosition, actor.Heading, movement);
-            if (path == null) return Abort("The movement is invalid or too long to preview.", out error);
-            return Begin(new[] { new StoryTrack { rover = actorIndex + 1, path = path } }, out error);
+            var ids = movement?.Group == true ? movement.members : new[] { actorIndex + 1 };
+            var tracks = new StoryTrack[ids.Length];
+            for (int i = 0; i < ids.Length; i++)
+            {
+                int id = ids[i];
+                if (!manager || id < 1 || id > manager.actors.Length)
+                    return Abort("Select a valid cube first.", out error);
+                var actor = manager.actors[id - 1];
+                if (!actor || !actor.IsTracked)
+                    return Abort($"Check cube {id} on the mat.", out error);
+                var path = StoryPreviewRoute.Build(actor.MatPosition, actor.Heading, movement);
+                if (path == null) return Abort("The movement is invalid or too long to preview.", out error);
+                tracks[i] = new StoryTrack { rover = id, path = path };
+            }
+            return Begin(tracks, out error);
         }
 
         public bool Begin(StoryTrack[] tracks, out string error)
@@ -143,7 +181,8 @@ namespace toio.Playground
             if (now > deadline || now - advanced > 2 || now - previous > .5f)
                 return Abort("Story movement timed out.", out error);
 
-            bool advance = true, arrived = progress >= last;
+            float advance = Mathf.Min(.075f, now - previous) * SamplesPerSecond;
+            bool arrived = progress >= last;
             foreach (var (actor, path) in parts.Values)
             {
                 if (!actor || !actor.CanMove || !actor.Performing || actor.Cube.isCollisionDetected)
@@ -153,8 +192,14 @@ namespace toio.Playground
                 float turn = Mathf.Abs(Mathf.DeltaAngle(actor.Heading, goal.heading));
                 if (gap > 28 || turn > 100 || !Clear(actor, actor.MatPosition, Stopping(actor.Handle)))
                     return Abort("Cube off route or blocked.", out error);
-                // Slow the shared clock for the slowest cube. Never skip a spin to catch up.
-                if (gap > 16 || turn > 55) advance = false;
+                // Allow for the next 100 ms motor command as well as braking.
+                const int lookahead = SamplesPerSecond / 10;
+                int ahead = (int)progress + lookahead;
+                if (!Clear(actor, actor.MatPosition, Position(At(path, ahead)), ahead, lookahead))
+                    return Abort("The story route is blocked.", out error);
+                // Limit the lead continuously so the shared clock doesn't surge
+                // and pause as the slowest cube catches up. Never skip a spin.
+                advance = turn > 55 ? 0 : Mathf.Min(advance, 18 - gap);
                 if (gap > 5 || turn > 8) arrived = false;
             }
 
@@ -171,9 +216,9 @@ namespace toio.Playground
             }
             settled = 0;
             if (!manager.Manager.synced) return false;
-            if (advance && progress < last)
+            if (advance > 0 && progress < last)
             {
-                progress = Mathf.Min(last, progress + Mathf.Min(.075f, now - previous) * SamplesPerSecond);
+                progress = Mathf.Min(last, progress + advance);
                 advanced = now;
             }
             previous = now;
@@ -181,33 +226,48 @@ namespace toio.Playground
             foreach (var (actor, path) in parts.Values)
                 if (!Clear(actor, actor.MatPosition, Position(At(path, (int)progress)), (int)progress))
                     return Abort("The story route is blocked.", out error);
-            foreach (var (actor, path) in parts.Values) Drive(actor, At(path, (int)progress));
+            foreach (var (actor, path) in parts.Values) Drive(actor, path, (int)progress);
             return false;
         }
 
-        void Drive(ToioActor actor, StoryPose goal)
+        void Drive(ToioActor actor, StoryPose[] path, int index)
         {
+            var goal = At(path, index);
             var h = actor.Handle;
             var delta = Position(goal) - Stopping(h);
             float facing = (float)h.stopRadPred;
             float turn = Mathf.DeltaAngle(facing * Mathf.Rad2Deg, goal.heading);
             float travel = 0;
-            if (delta.sqrMagnitude > 9 && Mathf.Abs(turn) < 45)
+            // At the endpoint, correct the heading in place once within the five-dot
+            // arrival tolerance. A small travel component can stall both wheels.
+            if (delta.sqrMagnitude > (progress >= last ? 25 : 9) && Mathf.Abs(turn) < 45)
             {
                 // The signed projection drives backwards without turning the cube around.
-                travel = Vector2.Dot(delta, new Vector2(Mathf.Cos(facing), Mathf.Sin(facing)));
-                if (delta.sqrMagnitude > 25)
+                var forward = new Vector2(Mathf.Cos(facing), Mathf.Sin(facing));
+                travel = Vector2.Dot(delta, forward);
+                var step = Position(goal) - Position(At(path, Mathf.Max(0, index - 1)));
+                if (step.sqrMagnitude > 0 && delta.sqrMagnitude > 25)
                 {
-                    float bearing = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
-                    turn = Mathf.DeltaAngle(facing * Mathf.Rad2Deg, bearing + (travel < 0 ? 180 : 0));
+                    // Aiming directly at a nearby sample turns a one-dot tracking
+                    // error into a sharp swerve. Steer back to the line gradually,
+                    // keeping speed and stopping distance tied to the timed sample.
+                    var axis = step.normalized;
+                    float along = Vector2.Dot(delta, axis);
+                    var aim = delta + axis * Mathf.Max(0, SteeringLookahead - along);
+                    if (Vector2.Dot(forward, axis) < 0) aim = -aim;
+                    turn = Vector2.SignedAngle(forward, aim);
+                    if (Mathf.Abs(turn) > 12) travel = 0;
                 }
             }
 
             // Aim to close the error in 120 ms. Limit both wheels before the SDK
             // applies its border check, avoiding its automatic dead-zone boost.
+            const float horizon = .12f;
+            // One sample moves at most one dot. Don't launch faster after turning.
+            travel = Mathf.Clamp(travel, -horizon * SamplesPerSecond, horizon * SamplesPerSecond);
             float arc = Mathf.Abs(turn) < 4 ? 0 : turn * Mathf.Deg2Rad * (float)CubeHandle.TireWidthDot / 2;
             int limit = Mathf.Min(manager.DriveSpeed, actor.Cube.maxSpd);
-            float scale = Mathf.Max(.12f * (float)CubeHandle.VDotOverU, (Mathf.Abs(travel) + Mathf.Abs(arc)) / limit);
+            float scale = Mathf.Max(horizon * (float)CubeHandle.VDotOverU, (Mathf.Abs(travel) + Mathf.Abs(arc)) / limit);
             int Wheel(float dots)
             {
                 int speed = Mathf.RoundToInt(dots / scale);

@@ -24,6 +24,7 @@ namespace toio.Playground
         public bool Pressed { get; private set; }
         public Ray Pointer { get; private set; }
         public Vector3 Tip { get; private set; }
+        public bool? SweepUsesLeftHand { get; internal set; }
         internal Ray? LeftRay { get; private set; }
         internal Ray? RightRay { get; private set; }
 
@@ -31,7 +32,7 @@ namespace toio.Playground
         public struct HandContact
         {
             public Vector3 point, tip, palm, palmForward;
-            public bool pinching, down, fist, claw, clawDown;
+            public bool pinching, down, fist, claw, clawDown, fingersExtended;
         }
         [NonSerialized] public HandContact? LeftHand, RightHand;
 

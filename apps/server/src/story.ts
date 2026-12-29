@@ -63,7 +63,9 @@ All performers in the chosen turn start together. The first leads. Everyone else
 on the mat stays still. Respect each performer's own step order and direction.
 Each step starts at the previous step's end pose. The end pose is a prediction.
 Positive dots move forward, negative dots backward. Positive turns rotate clockwise in place.
-A path contains [forward, right, elapsed milliseconds] relative to the heading at that step.
+A solo path contains [forward, right, elapsed milliseconds] relative to the heading at that step.
+Nonempty members perform one group gesture. They turn in place or move by the same
+mat offset [X, Y, 0], preserving their spacing.
 Mat X increases right, Y down. Headings increase clockwise from right.
 Keep rover IDs, coordinates, stage directions and analysis out of the narration.`
 

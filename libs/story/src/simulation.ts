@@ -100,6 +100,14 @@ export function stopAll(rovers: Rover[]) {
 
 // Only story choices and playback adapt the demonstration to other rovers.
 function planMovement(rovers: Rover[], id: number, start: Pose, movement: Primitive) {
+  const { members } = movement
+  if (members?.length) {
+    // A detour for one member would break the formation. The group moves as
+    // taught or stays put. Moving peers are checked together below.
+    const path = trace(start, movement)
+    if (!path.every(inside) || rovers.some(r => !members.includes(r.id) && closestPass(path, [r]) < clearance)) return
+    return path
+  }
   const obstacles = rovers.filter(other => other.id !== id)
   return routeAround(trace(start, movement), obstacles, inside, movement.kind === "move" && movement.dots < 0)
 }
@@ -220,14 +228,17 @@ export function choicesFor(rovers: Rover[], library: readonly Primitive[], histo
   // Two names can teach the same motion. Keep both meanings for the AI, but count them once for variety.
   const shapes = new Map(library.map(({ name, ...motion }) => [name, JSON.stringify(motion)]))
   const shape = (name: string) => shapes.get(name) ?? name
-  const turns = new Map(library.filter(m => m.kind === "turn").map(m => [m.name, m.degrees]))
+  const solos = library.filter(m => !m.members?.length)
+  const turns = new Map(solos.filter(m => m.kind === "turn").map(m => [m.name, m.degrees]))
   const singleTurns = new Set([0, ...Array.from(turns.values(), signedTurn)])
 
   // Each safe prefix is a possible action and the starting pose for the next step.
   function extend(rover: Rover, start: Pose, prefix: string[], crossed: readonly number[], segments: Pose[][]) {
     const previous = prefix.at(-1)
     const precedingTurn = previous && turns.get(previous)
-    for (const movement of library) {
+    for (const movement of prefix.length ? solos : library) {
+      const { members } = movement
+      if (members?.length && (!members.includes(rover.id) || (performers.length && members.length !== performers.length))) continue
       if (previous && shape(movement.name) === shape(previous)) continue
       // A taught spin is intentional. Skip stacked turns that cancel or have a direct equivalent.
       if (precedingTurn && movement.kind === "turn" && singleTurns.has(signedTurn(precedingTurn + movement.degrees))) continue
@@ -254,10 +265,20 @@ export function choicesFor(rovers: Rover[], library: readonly Primitive[], histo
         if (target && target.relation !== "leave") towardGoal.push({ ...candidate, visit: target })
         else if (gate && goal === farmGate && departure === farmGate) towardGoal.push(candidate)
       }
-      if (primitives.length < maxSteps) extend(rover, finish, primitives, reached, route)
+      if (!members?.length && primitives.length < maxSteps) extend(rover, finish, primitives, reached, route)
     }
   }
   for (const rover of actors) extend(rover, rover, [], [], [])
+  // A taught group is one complete action. Each member must independently
+  // pass the mat and story rules, even when only the lead has a target.
+  const formations = new Map<string, Candidate[]>()
+  for (const move of library) {
+    if (!move.members?.length) continue
+    const parts = all.filter(c => c.primitives[0] === move.name)
+    const complete = parts.length === move.members.length && parts.every((part, i) =>
+      parts.slice(0, i).every(other => closestPass(part.segments[0], other.segments[0]) >= clearance))
+    formations.set(move.name, complete ? parts : [])
+  }
   // Prefer a real change of position over a sequence that undoes its own travel.
   // Keep individual gestures, loops, purposeful visits and the only safe route.
   function worthwhile(c: Candidate) {
@@ -273,6 +294,10 @@ export function choicesFor(rovers: Rover[], library: readonly Primitive[], histo
     return preferred.length ? preferred : options
   }
   let choices = goal === undefined ? all : towardGoal
+  if (formations.size) choices = choices.filter(c => formations.get(c.primitives[0])?.length !== 0)
+  // Keep safe, on-target group gestures on the menu even when the pacing
+  // preferences favor a longer sequence of solo actions.
+  const groupMoves = choices.filter(c => formations.has(c.primitives[0]))
 
   function preferChoice(test: (choice: Candidate) => boolean) {
     const preferred = choices.filter(test)
@@ -384,7 +409,7 @@ export function choicesFor(rovers: Rover[], library: readonly Primitive[], histo
   const count = performers.length || (finale ? actors.length : together ? Math.min(2 + shared % 2, actors.length) : 1)
   const partners = count === 1 ? [] : actors.map(rover => {
     const { id } = rover
-    let options = preferProgress(all.filter(c => c.rover === id && (!gate || !entersGate(c))))
+    let options = preferProgress(all.filter(c => c.rover === id && !formations.has(c.primitives[0]) && (!gate || !entersGate(c))))
     // While the gate clears, let the next animal get ready. Other helpers
     // should neither crowd the exit nor drift out of reach of their turn.
     if (gate && next && !performers.length) {
@@ -400,6 +425,8 @@ export function choicesFor(rovers: Rover[], library: readonly Primitive[], histo
   }).sort((a, b) => a.id === next ? -1 : b.id === next ? 1 : appearances(a.id) - appearances(b.id))
   function assemble(lead: Candidate, index: number) {
     const group = [plan(lead)]
+    const formation = formations.get(lead.primitives[0])
+    if (formation) return [...group, ...formation.filter(c => c.rover !== lead.rover).map(plan)]
     for (const { id, options } of partners) {
       if (group.length === count) break
       if (id === lead.rover || !options.length) continue
@@ -408,12 +435,15 @@ export function choicesFor(rovers: Rover[], library: readonly Primitive[], histo
     }
     return group
   }
-  const menu = new Set([...sample(choices, 12), ...arrivals.values(), ...sample(alternatives, 12)])
+  const menu = new Set([
+    ...sample(choices, 12), ...arrivals.values(), ...sample(alternatives, 12), ...sample(groupMoves, 12),
+  ])
   let groups = Array.from(menu, assemble)
   if (count > 1 && !groups.some(group => group.length === count)) {
     groups.push(...sample(leads, 24).map(assemble))
   }
-  const size = performers.length || Math.max(1, ...groups.map(group => group.length))
+  const size = groups.some(group => group.length === count) ? count
+    : performers.length || Math.max(1, ...groups.map(group => group.length))
   groups = groups.filter(group => group.length === size)
   for (const group of groups) {
     const event = encounter(group, rovers, zones, focus, current)
@@ -447,7 +477,7 @@ export function choicesFor(rovers: Rover[], library: readonly Primitive[], histo
   if (gate && gateSignal && history.length === signalTurn) {
     const signals = groups.filter(([{ action }]) => gateSignal === "Call back"
       ? action.witnesses?.length
-      : action.primitives.some(name => turns.has(name)))
+      : action.primitives.some(name => kinds.get(shape(name)) === "turn"))
     if (signals.length) groups = signals
   }
   const previous = history.at(-1)?.actions

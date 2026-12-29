@@ -24,6 +24,14 @@ export function checkSetup({ farm, zones, library }: XrSetup) {
   }
   // Bound the work before expanding external samples into per-dot routes.
   for (const move of library) {
+    if (move.members?.length) {
+      if (move.members.length < 2 || new Set(move.members).size !== move.members.length) {
+        return fail("Select two or more different cubes for a group movement.")
+      }
+      if (move.kind !== "turn" && (move.kind !== "path" || move.samples.length !== 2 || move.samples[1].ms !== 0)) {
+        return fail("Teach a group a straight drag or a turn.")
+      }
+    }
     if (move.kind === "turn" && (!move.degrees || Math.abs(move.degrees) > 360)) return fail("Use turns of 1–360 degrees.")
     if (move.kind === "move" && (!move.dots || Math.abs(move.dots) > 150)) return fail("Use steps of 1–150 dots.")
     if (move.kind !== "path") continue
