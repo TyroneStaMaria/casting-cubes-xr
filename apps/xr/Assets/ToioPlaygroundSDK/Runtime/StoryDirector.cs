@@ -15,7 +15,8 @@ namespace toio.Playground
         readonly StoryPlayback playback;
         readonly string service;
         UnityWebRequest request;
-        StoryPose[] starts;
+        // Keep the slot numbers here even when only a subset goes to the server.
+        StoryRover[] starts;
 
         public StorySetup Setup { get; private set; } = StorySetup.Farm();
         public StoryCue Last { get; private set; }
@@ -74,8 +75,11 @@ namespace toio.Playground
             Send(null);
         }
 
-        bool OnBoard(ToioActor actor) => actor && actor.CanMove && !actor.Movement.IsMoving &&
-            manager.board.TryGetMatTarget(actor.MatPosition, out _);
+        public bool Present(int index)
+        {
+            var actor = manager.actors[index];
+            return actor && actor.CanMove && manager.board.TryGetMatTarget(actor.MatPosition, out _);
+        }
 
         public void Prepare()
         {
@@ -86,21 +90,33 @@ namespace toio.Playground
                 Stop("Stories use the simple mat with a 22-dot margin.");
                 return;
             }
-            if (manager.IsConnecting || manager.actors.Length is < 2 or > 6 ||
-                !Array.TrueForAll(manager.actors, OnBoard))
+            if (manager.IsConnecting || Array.Exists(manager.actors, a => a && a.Movement.IsMoving))
             {
-                Stop("Connect and place all cubes inside the playable area first.");
+                Stop("Wait for the cubes to finish connecting or moving.");
                 return;
             }
-            Message = null;
-            starts = Array.ConvertAll(manager.actors, a => new StoryPose
+            starts = new StoryRover[manager.actors.Length];
+            for (int i = 0; i < starts.Length; i++)
             {
-                x = a.MatPosition.x, y = a.MatPosition.y, heading = a.Heading,
-            });
+                if (!Present(i)) continue;
+                var actor = manager.actors[i];
+                starts[i] = new StoryRover
+                {
+                    id = i + 1, x = actor.MatPosition.x, y = actor.MatPosition.y, heading = actor.Heading,
+                };
+            }
+            var present = Array.FindAll(starts, pose => pose != null);
+            if (present.Length == 0)
+            {
+                Stop("Place at least one connected cube inside the playable area.");
+                return;
+            }
+            Performers.RemoveAll(id => starts[id - 1] == null);
+            Message = null;
             Send(new StoryRequest
             {
                 setup = Setup, session = Last?.session ?? EmptySession,
-                rovers = starts, performers = Performers, goal = Goal,
+                rovers = present, performers = Performers, goal = Goal,
             });
         }
 
@@ -121,14 +137,16 @@ namespace toio.Playground
 
         // Recheck the whole cast, including stationary characters that could now
         // occupy a route. Ignore a few dots of stationary tracking noise.
-        bool Unchanged()
+        bool Unchanged(bool playing = false)
         {
             if (starts == null || manager.actors.Length != starts.Length || manager.IsConnecting) return false;
             for (int i = 0; i < starts.Length; i++)
             {
                 var actor = manager.actors[i];
                 var pose = starts[i];
-                if (!OnBoard(actor) || Vector2.Distance(actor.MatPosition, new Vector2(pose.x, pose.y)) > 4 ||
+                if (Present(i) != (pose != null)) return false;
+                if (playing || pose == null) continue;
+                if (actor.Movement.IsMoving || Vector2.Distance(actor.MatPosition, new Vector2(pose.x, pose.y)) > 4 ||
                     Mathf.Abs(Mathf.DeltaAngle(actor.Heading, pose.heading)) > 8) return false;
             }
             return true;
@@ -141,7 +159,6 @@ namespace toio.Playground
             if (!playback.Begin(Ready.tracks, out string error)) { Stop(error); return; }
             Playing = Ready;
             Ready = null;
-            starts = null;
             Message = null;
         }
 
@@ -166,12 +183,13 @@ namespace toio.Playground
             }
             if (Playing != null)
             {
-                if (!Array.TrueForAll(manager.actors, a => a && a.CanMove))
-                    Stop("Lost a cube. Restore the cast and prepare again.");
+                if (!Unchanged(playing: true))
+                    Stop("The cast changed. Prepare this turn again.");
                 else if (playback.Tick(out string error))
                 {
                     Last = Playing;
                     Playing = null;
+                    starts = null;
                     Performers.Clear();
                     Goal = -1;
                     if (Finished) playback.Stop();
@@ -219,9 +237,10 @@ namespace toio.Playground
                 {
                     Ready = JsonUtility.FromJson<StoryCue>(json);
                     if (Ready?.number != Number || string.IsNullOrWhiteSpace(Ready.narration) ||
-                        string.IsNullOrEmpty(Ready.session) || Ready.cast?.Length != manager.actors.Length ||
+                        string.IsNullOrEmpty(Ready.session) || Ready.cast == null ||
+                        Array.Exists(starts, s => s != null && (s.id > Ready.cast.Length || string.IsNullOrWhiteSpace(Ready.cast[s.id - 1]))) ||
                         Ready.landmarks?.Length != 4 || Ready.tracks == null || Ready.tracks.Length == 0 ||
-                        Array.Exists(Ready.tracks, t => t == null || t.rover < 1 || t.rover > manager.actors.Length))
+                        Array.Exists(Ready.tracks, t => t == null || t.rover < 1 || t.rover > starts.Length || starts[t.rover - 1] == null))
                         Stop("Invalid cue. Prepare this turn again.");
                 }
             }

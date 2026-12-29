@@ -41,8 +41,12 @@ export function prepareXr({ setup, session, rovers, performers, goal }: XrReques
   return Effect.gen(function* () {
     yield* checkSetup(setup)
     if (session.history.length >= storyTurns) return yield* fail("The story has ended. Start over to perform again.")
-    const actors: Rover[] = rovers.map(({ x, y, heading }, i) => ({
-      id: i + 1, x, y, heading, status: "Idle", target: { x, y },
+    const ids = new Set(rovers.map(r => r.id))
+    if (ids.size !== rovers.length || performers.some(id => !ids.has(id))) {
+      return yield* fail("Check the cube numbers and choose performers inside the playable area.")
+    }
+    const actors: Rover[] = rovers.toSorted((a, b) => a.id - b.id).map(({ id, x, y, heading }) => ({
+      id, x, y, heading, status: "Idle", target: { x, y },
     }))
     if (actors.some(r => !inside(r) || occupied(actors, r.id, r))) {
       return yield* fail("Place the cubes inside the playable mat, at least 33 dots apart.")
@@ -59,7 +63,7 @@ export function prepareXr({ setup, session, rovers, performers, goal }: XrReques
     if (!plan) return yield* fail("The story chose an unavailable route. Prepare again.")
     const { beat, group } = plan
     const landmarks = setup.farm ? farmLandmarks : beat.landmarks ?? session.landmarks
-    const cast = setup.farm ? farmAnimals.slice(0, actors.length).map(a => a.name) : beat.cast ?? session.cast
+    const cast = setup.farm ? farmAnimals.slice(0, Math.max(...ids)).map(a => a.name) : beat.cast ?? session.cast
     if (!cast || !landmarks) return yield* fail("Missing character or place names. Prepare again.")
 
     // This endpoint has no live session. Return a candidate checkpoint alongside

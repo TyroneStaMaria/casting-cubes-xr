@@ -1,5 +1,5 @@
 import {
-  Dialogue, farmAnimals, farmLandmarks, farmPurposes, gateCount, LandmarkName, maxRoleLength,
+  Dialogue, farmAnimals, farmLandmarks, farmPurposes, gateProgress, LandmarkName, maxRoleLength,
   NameSuggestions, Perspectives, RoleName, signalTurn, StoryChange, storyTurns,
   type GateSignal, type NameRequest, type StoryRequest, type StoryResult, type Visit,
 } from "@casting-cubes/contracts"
@@ -36,7 +36,9 @@ const reconcileStyle = "Reconcile the independent proposals. They are suggestion
 
 const xrDirection = `Decide this turn directly. Weigh what the routes allow against the pacing
 cue and each character's own goals, beliefs and relationships. Honor any supplied
-character decision. Keep each change and perspective detail to a few words.`
+character decision. Keep each change and perspective detail to a few words.
+Only characters in state.rovers are present. Adapt the opening, history and cue
+to them. Leave absent characters out and never wait for them to return.`
 
 const instructions = `Choose one complete turn and copy its action field exactly. Keep each rover in its role.
 The audience sees the movements. Use their taught names as clues to intent. Never
@@ -91,6 +93,20 @@ For perspectives update the actor's goal, feeling, belief and relationship to
 other, and the reverse for other only if a witness (else null). Use a blank
 relationship for no change. Base each view only on that character's knowledge
 and the selected event. Never remember a discarded proposal or another's thoughts.`
+
+const soloStyle = `The sole performer faces a choice alone. Advance their own goal through a
+visible deed. Record the motive, deed, its concrete effect and any remaining need
+in open. Leave open empty once solved. Record any real cost or leave it empty.
+Update only the actor's goal, feeling and belief. Leave relationship empty and
+both other fields null. Do not invent a companion, audience or listener.`
+
+const soloFableStyle = `Tell a short farm mystery in up to 40 words. Name the animal. It must reach
+the Gate before dusk. Only an arrive visit counts. Check guidance.gate for credit.
+Show why the deed matters. Leave words empty. The final roll call is supplied.`
+
+const soloStoryStyle = `Write in the opening's language. Give one visible gesture as a short verb
+phrase without subject, place or punctuation. Use a first-person thought of 8 to
+22 words for speech. Set spoken false and choose when the thought is heard.`
 
 const castStyle = `Fill newRoles in ascending rover ID order for the rovers without a role.
 Cast the main characters or moving objects from the opening first. Copy their names
@@ -208,23 +224,34 @@ function describeVisit(visit: Visit, place: string, translated?: string) {
   return `${lead} ${/\bthe$/i.test(lead) ? place.replace(/^the /i, "") : place}, `
 }
 
-function extendCast(existing: readonly string[], additions: readonly string[]) {
-  const roles = [...existing]
-  for (const name of additions) {
+function extendCast(existing: readonly string[], ids: number[], additions: readonly string[]) {
+  const roles = Array.from({ length: Math.max(existing.length, ...ids) }, (_, i) => existing[i] ?? "")
+  for (const [i, name] of additions.entries()) {
     let label = name.trim()
     for (let n = 2; roles.some(role => role.toLowerCase() === label.toLowerCase()); n++) {
       label = `${name.slice(0, maxRoleLength - 2).trim()} ${n}`
     }
-    roles.push(label)
+    roles[ids[i] - 1] = label
   }
   return roles
+}
+
+function soloFableCue(turn: number, signal?: GateSignal) {
+  if (turn === 1) return "In plot and passage plant a clue about the voice calling the animal's name in the fog."
+  if (turn < signalTurn) return "Show why the animal is tempted to answer, and one reason to hesitate."
+  if (turn === signalTurn || turn === storyTurns) return fableCue(turn, signal)
+  if (turn === signalTurn + 1) return `Show the consequence of the choice to ${signal?.toLowerCase()}.`
+  if (turn < 6) return "Have the animal test the clue and discover something surprising."
+  if (turn === 6) return "Reveal how an echo of the roll call fooled the animal. Pay off the clue."
+  return "Use the discovery to help the animal reach the Gate or overcome a fear if already there. No new mystery."
 }
 
 function storySoFar(request: StoryRequest) {
   const turn = request.beatNumber ?? request.history.length + 1
   const plot = request.history[0]?.plot
   const open = request.history.at(-1)?.change?.open.trim()
-  const cue = request.farm ? fableCue(turn, request.history[signalTurn - 1]?.gateSignal)
+  const farmCue = request.state.rovers.length === 1 ? soloFableCue : fableCue
+  const cue = request.farm ? farmCue(turn, request.history[signalTurn - 1]?.gateSignal)
     : open === "" && turn < storyTurns
     ? "The problem is solved. Keep open empty. Show what the change allows, how someone repays a kindness or how the roles reverse. Never reopen the problem."
     : storyCues[turn - 1]
@@ -261,7 +288,9 @@ async function direct(openai: OpenAI, request: StoryRequest, signal: AbortSignal
   const landmarks = farm ? farmLandmarks : request.landmarks
   const purposes = farm ? farmPurposes : request.purposes
   const active = request.state.rovers.map(r => r.id)
-  const missing = active.filter(id => !roles[id - 1]).length
+  const solo = active.length === 1
+  const missingIds = active.filter(id => !roles[id - 1]).sort((a, b) => a - b)
+  const missing = missingIds.length
   const story = storySoFar(request)
   const { call, report } = storyCalls(openai, xr ? xrModel : model, signal, story.turn)
   const { plot, open } = story
@@ -288,7 +317,7 @@ async function direct(openai: OpenAI, request: StoryRequest, signal: AbortSignal
     : await call("story_delegation", withNames(assignments(active, !request.history.length)),
       [coordinator, delegate, naming].filter(Boolean).join("\n\n"),
       { story, world: initial, characters }, checkAssignments)
-  const plannedCast = plan.newRoles && extendCast(roles, plan.newRoles)
+  const plannedCast = plan.newRoles && extendCast(roles, missingIds, plan.newRoles)
   const world = plannedCast || plan.landmarks
     ? worldFor(request, plannedCast ?? roles, plan.landmarks ?? landmarks, plan.purposes ?? purposes) : initial
   const castList = world.state.rovers.map(({ id, role }) => ({ id, role }))
@@ -311,8 +340,8 @@ async function direct(openai: OpenAI, request: StoryRequest, signal: AbortSignal
   const change = Schema.Struct({
     ...StoryChange.fields,
     actor: Schema.Literals(decider ? [decider] : [...new Set(actors)]),
-    other: Schema.Literals(active),
-    kind: Schema.Literals(["invitation", "deed"]),
+    other: solo ? Schema.Null : Schema.Literals(active),
+    kind: solo ? Schema.Literal("deed") : Schema.Literals(["invitation", "deed"]),
   })
   const gesture = Schema.String.check(Schema.isPattern(/\S/), Schema.isBetweenLength(1, 45))
   const line = hasVisit ? Schema.Struct({ gesture, visitLead: Schema.String.check(Schema.isMaxLength(16)) })
@@ -338,10 +367,11 @@ No other animals or people exist, even in the background or in dialogue. No prop
 or unseen tasks. ${request.zones?.length ? "Only use resources inherent to a placed landmark." : "The mat has no landmarks. Name no location except the farm."}`
   const direction = [
     coordinator, xr && naming, `${xr ? xrDirection : reconcileStyle}\n${instructions}`,
-    spatialStyle, changeStyle, farm ? fableStyle : storyStyle,
+    spatialStyle, solo ? soloStyle : changeStyle,
+    farm ? (solo ? soloFableStyle : fableStyle) : (solo ? soloStoryStyle : storyStyle),
     decider && `${roles[decider - 1]} decided to ${gateSignal!.toLowerCase()}. Honor this character's choice.
 Show the reason from their proposal in passage and change.motive. Do not ask the audience.`,
-    farm && !plot && planFable, castLimits, !farm && hasVisit && visitStyle,
+    farm && !solo && !plot && planFable, castLimits, !farm && hasVisit && visitStyle,
   ].filter(Boolean).join("\n\n")
   const context = {
     story, world, characters, plan: xr ? undefined : plan, proposals: proposals.length ? proposals : undefined,
@@ -354,7 +384,7 @@ Show the reason from their proposal in passage and change.motive. Do not ask the
       return farm ? "Use an actor performing in the selected action." : "The first performer in the selected action must be the actor."
     }
     if (actor === other) return "Choose a different character for other."
-    if (kind === "invitation" && (!performer.witnesses?.includes(other) || (open === undefined && !result.change.open.trim()))) {
+    if (kind === "invitation" && (other === null || !performer.witnesses?.includes(other) || (open === undefined && !result.change.open.trim()))) {
       return "An invitation needs a listener in the actor's witnesses and an open need. Otherwise choose a deed."
     }
     if ("passage" in result && result.words.trim() && !spokenLine(result.passage, result.words)) {
@@ -377,7 +407,7 @@ Show the reason from their proposal in passage and change.motive. Do not ask the
   const actions = request.choices[Number(result.action) - 1].map(({ rover, primitives, departure, visit, proximity, witnesses }) =>
     ({ rover, primitives, departure, visit, proximity, witnesses }))
   const { actor, other, kind } = result.change
-  const witnessed = actions.find(a => a.rover === actor)!.witnesses?.includes(other)
+  const witnessed = other !== null && actions.find(a => a.rover === actor)!.witnesses?.includes(other)
   const generation = {
     ...report(), actions,
     change: kind === "invitation" ? { ...result.change, cost: "", open: open ?? result.change.open } : result.change,
@@ -386,12 +416,13 @@ Show the reason from their proposal in passage and change.motive. Do not ask the
   if ("passage" in result) {
     const passage = result.passage.trim()
     const words = spokenLine(passage, result.words)
-    const reached = gateCount([...request.history, { actions }])
+    const progress = gateProgress(castList, [...request.history, { actions }])
     const names = castList.map(r => r.role)
-    const waiting = names.slice(reached)
+    const waiting = progress.waiting.map(r => r.role)
     const ending = story.turn === storyTurns
     const rollCall = waiting.length
       ? `Dusk fell before ${new Intl.ListFormat("en").format(waiting)} could reach the Gate.`
+      : solo ? `“${names[0]}!” Old MacDonald grinned. “You made it before dark!”`
       : `“${names.join("! ")}!” Old MacDonald grinned. “Everyone made it, in just the right order!”`
     const open = ending ? (waiting.length ? rollCall : "") : generation.change.open ||
       (waiting.length ? `${waiting[0]} is next at the Gate.` : "")
@@ -402,7 +433,7 @@ Show the reason from their proposal in passage and change.motive. Do not ask the
   }
 
   // Keep the shared line of dialogue next to its speaker, the first performer.
-  const cast = result.newRoles ? extendCast(roles, result.newRoles) : plannedCast
+  const cast = result.newRoles ? extendCast(roles, missingIds, result.newRoles) : plannedCast
   const names = xr ? result : plan
   const { gestures, speech, spoken, speakFirst } = result.narration
   const lineText = speech.trim().replace(/^[“"]|[”"]$/g, "")

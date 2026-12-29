@@ -1,5 +1,5 @@
 import {
-  farmAnimals, farmGate, farmLandmarks, farmPurposes, gateCount, storyTurns, type Primitive, type Visit,
+  farmAnimals, farmGate, farmLandmarks, farmPurposes, gateProgress, storyTurns, type Primitive, type Visit,
 } from "@casting-cubes/contracts"
 import { Effect, Result } from "effect"
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
@@ -72,7 +72,7 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
   const purposes = isFarm ? farmPurposes : proposed?.purposes ?? session.purposes
   const [zones, setZones] = useState<Zone[]>([startingGate])
   const needsGate = isFarm && !zones.some(z => z.id === farmGate)
-  const reached = isFarm ? Math.min(rovers.length, gateCount(history)) : 0
+  const reached = isFarm ? gateProgress(rovers, history).arrived.length : 0
   const [placement, setPlacementState] = useState<Placement>()
   const conflict = placement?.conflict || (placement?.preview && overlaps(placement.preview, zones))
   const [goal, setGoal] = useState<Visit["zone"]>()

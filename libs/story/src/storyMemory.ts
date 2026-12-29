@@ -27,7 +27,7 @@ export function commitTurn(session: StorySession, turn: StoryResult, rovers: Rov
     const update = isActor ? perspectives.actor : addressed ? perspectives.other : undefined
     const other = isActor ? change.other : change.actor
     let relationships = previous?.relationships ?? []
-    if (update?.relationship.trim()) {
+    if (other !== null && update?.relationship.trim()) {
       relationships = [...relationships.filter(r => r.other !== other), { other, view: update.relationship.trim() }]
     }
     const memories = [...(previous?.memories ?? [])]

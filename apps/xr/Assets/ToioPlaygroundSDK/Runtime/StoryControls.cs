@@ -21,6 +21,7 @@ namespace toio.Playground
         readonly string[] animals = { "Cow", "Duck", "Pig", "Sheep", "Horse", "Hen" };
         readonly string[] places = { "Barn", "Gate", "Haystack", "Pond" };
         readonly string[] blank = { "Place 1", "Place 2", "Place 3", "Place 4" };
+        int shownCast;
         Page page;
         (StoryMovement movement, Vector2 position, float heading) guide;
         int actorIndex, movementIndex, placeIndex, nameIndex, textPage;
@@ -32,7 +33,12 @@ namespace toio.Playground
         List<StoryMovement> Library => story.Setup.library;
         List<StoryZone> Zones => story.Setup.zones;
         string[] Places => story.Setup.farm ? places : story.Last?.landmarks ?? blank;
-        string Role(int i) => story.Setup.farm ? animals[i] : story.Last?.cast[i] ?? $"Cube {i + 1}";
+        string Role(int i)
+        {
+            if (story.Setup.farm) return animals[i];
+            var cast = story.Last?.cast;
+            return cast != null && i < cast.Length && !string.IsNullOrEmpty(cast[i]) ? cast[i] : $"Cube {i + 1}";
+        }
 
         public StoryControls(ToioManager manager, string server, PlaygroundPanel panel,
             PlaygroundInk ink, Action rebuild, Action<string> notify)
@@ -51,6 +57,9 @@ namespace toio.Playground
         {
             Open = true;
             pathFromCubes = pathActor >= 0;
+            if (!pathFromCubes && !story.Present(actorIndex))
+                for (int i = 0; i < manager.actors.Length; i++)
+                    if (story.Present(i)) { actorIndex = i; break; }
             if (pathFromCubes) actorIndex = pathActor;
             Show(pathFromCubes ? Page.Path : Page.Library);
         }
@@ -93,7 +102,7 @@ namespace toio.Playground
 
         public void Tick()
         {
-            if (story.Tick())
+            if (story.Tick() || (page == Page.Guide && shownCast != PresentCast()))
             {
                 if (story.Ready == null) { readAhead = false; textPage = 0; }
                 rebuild();
@@ -267,12 +276,12 @@ namespace toio.Playground
             panel.Row(($"Cube {actorIndex + 1}", ChangeActor, default), ("Preview", () => Preview(movement), default));
             panel.Row((full ? "Library full" : "Teach another", full ? null : () => Show(Page.Teach), default),
                 ("Remove", () => { Library.RemoveAt(movementIndex); Show(Page.Library); }, default));
-            if (manager.actors.Length is >= 2 and <= 6)
+            if (manager.actors.Length is >= 1 and <= 6)
                 panel.Row(("Back to cubes", BackToCubes, default),
                     (story.Last == null ? "Start story" : "Resume story", () => Show(Page.Performance), Mint));
             else
             {
-                panel.Note("Stories need two to six cube roles. You can teach and preview with one.");
+                panel.Note("Stories support one to six cube roles.");
                 panel.Row(("Back to cubes", BackToCubes, default));
             }
         }
@@ -335,8 +344,18 @@ namespace toio.Playground
             }, draft != null ? Mint : default), (cancelLabel, cancel, default));
         }
 
+        int PresentCast()
+        {
+            int mask = 0;
+            for (int i = 0; i < manager.actors.Length; i++)
+                if (story.Present(i)) mask |= 1 << i;
+            return mask;
+        }
+
         void Guide()
         {
+            shownCast = PresentCast();
+            story.Performers.RemoveAll(id => !story.Present(id - 1));
             panel.Section(story.Performers.Count == 0 ? "PERFORMERS    /    AUTO" : "PERFORMERS    /    NEXT TURN");
             for (int start = 0; start < manager.actors.Length; start += 3)
             {
@@ -344,6 +363,11 @@ namespace toio.Playground
                 for (int j = 0; j < row.Length; j++)
                 {
                     int id = start + j + 1;
+                    if (!story.Present(id - 1))
+                    {
+                        row[j] = ($"{id}  {Role(id - 1)} (away)", null, default);
+                        continue;
+                    }
                     row[j] = ($"{id}  {Role(id - 1)}", () =>
                     {
                         if (!story.Performers.Remove(id)) story.Performers.Add(id);

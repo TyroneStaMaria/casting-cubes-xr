@@ -96,7 +96,7 @@ const Cast = Schema.Array(RoleName).check(Schema.isBetweenLength(minRobots, maxR
 const Detail = Schema.String.check(Schema.isPattern(/\S/), Schema.isBetweenLength(1, 120))
 export const StoryChange = Schema.Struct({
   actor: RoverId,
-  other: RoverId,
+  other: Schema.NullOr(RoverId),
   kind: Schema.optional(Schema.Literals(["invitation", "deed"])),
   motive: Detail,
   deed: Detail,
@@ -150,14 +150,14 @@ const StoryBeat = Schema.Struct({
 })
 export type StoryBeat = typeof StoryBeat.Type
 
-// Roll call follows rover IDs. Only one new arrival can count per completed turn.
-export function gateCount(history: readonly Pick<StoryBeat, "actions">[]) {
-  let count = 0
+// Only one animal can arrive per turn. Keep its credit when the cast changes.
+export function gateProgress<T extends { id: number }>(rovers: readonly T[], history: readonly Pick<StoryBeat, "actions">[]) {
+  const visited = new Set<number>()
   for (const { actions } of history) {
     const arrivals = actions.filter(a => a.visit?.zone === farmGate && a.visit.relation === "arrive")
-    if (arrivals.length === 1 && arrivals[0].rover === count + 1) count++
+    if (arrivals.length === 1) visited.add(arrivals[0].rover)
   }
-  return count
+  return { arrived: rovers.filter(r => visited.has(r.id)), waiting: rovers.filter(r => !visited.has(r.id)) }
 }
 
 // Proposed perspectives stay out of shared history and the review log.
@@ -222,12 +222,14 @@ const XrSetup = Schema.Struct({
 })
 export type XrSetup = typeof XrSetup.Type
 
+// A custom story reserves empty slots for cubes that have not joined yet.
+const XrCast = Schema.Array(Schema.Union([RoleName, Schema.Literal("")])).check(Schema.isBetweenLength(1, maxRobots))
 // Keep the optional fields in memories intact across Unity JsonUtility round trips.
 // Unity adopts this proposed session only after all the performers have arrived.
 const XrSession = Schema.fromJsonString(Schema.Struct({
   history: Schema.Array(StoryBeat).check(Schema.isMaxLength(storyTurns)),
   characters: Schema.Array(CharacterMemory).check(Schema.isMaxLength(maxRobots)),
-  cast: Schema.optional(Cast),
+  cast: Schema.optional(XrCast),
   landmarks: Schema.optional(LandmarkNames),
   purposes: Schema.optional(LandmarkNames),
 }))
@@ -236,7 +238,7 @@ const XrRequest = Schema.Struct({
   // Sharing just an opening and map is fine. Performing requires a taught movement.
   setup: Schema.Struct({ ...XrSetup.fields, library: XrSetup.fields.library.check(Schema.isMinLength(1)) }),
   session: XrSession,
-  rovers: Schema.Array(XrPose).check(Schema.isBetweenLength(minRobots, maxRobots)),
+  rovers: Schema.Array(Schema.Struct({ id: RoverId, ...XrPose.fields })).check(Schema.isBetweenLength(1, maxRobots)),
   performers: RoverIds,
   goal: Schema.Literals([-1, 0, 1, 2, 3]),
 })
@@ -244,7 +246,7 @@ export type XrRequest = typeof XrRequest.Type
 const XrCue = Schema.Struct({
   number: Schema.Int,
   narration: StoryBeat.fields.narration,
-  cast: Cast,
+  cast: XrCast,
   landmarks: LandmarkNames,
   tracks: Schema.Array(Schema.Struct({
     rover: RoverId, primitives: Sequence, path: Schema.Array(XrPose),

@@ -1,5 +1,5 @@
 import {
-  gateCount, storyTurns, type Primitive, type StoryBeat,
+  gateProgress, storyTurns, type Primitive, type StoryBeat,
   type StoryLog, type StoryResult, type SimulatorState, type Visit,
 } from "@casting-cubes/contracts"
 import { Effect, Result } from "effect"
@@ -56,8 +56,9 @@ function appendTurn(previous: StoryLog | undefined, review: Review): StoryLog {
       lines.push(`  - Distance to ${partner} · ${relation} · start ${before}, closest ${closest}, end ${after} dots${place}`)
     }
     if (witnesses?.length) {
-      const heard = turn.words && change.actor === rover && witnesses.includes(change.other)
-      lines.push(`  - Saw movement · ${witnesses.map(roleFor).join(", ")}${heard ? ` · Heard words · ${roleFor(change.other)}` : ""}`)
+      const heard = turn.words && change.actor === rover && change.other !== null && witnesses.includes(change.other)
+        ? ` · Heard words · ${roleFor(change.other)}` : ""
+      lines.push(`  - Saw movement · ${witnesses.map(roleFor).join(", ")}${heard}`)
     }
   }
   const places = zones.map(z => `${landmarks[z.id]} (${z.x}, ${z.y})${purposes ? ` · ${purposes[z.id]}` : ""}`).join(", ")
@@ -70,7 +71,8 @@ function appendTurn(previous: StoryLog | undefined, review: Review): StoryLog {
   if (plot) lines.push(`**Fable outline** — ${plot}`, "")
   if (turn.gateSignal) lines.push(`**Signal chosen** · ${roleFor(change.actor)} · ${turn.gateSignal}`, "")
   if (change) {
-    lines.push(`**Decision** · ${roleFor(change.actor)} → ${roleFor(change.other)}`,
+    const listener = change.other === null ? "" : ` → ${roleFor(change.other)}`
+    lines.push(`**Decision** · ${roleFor(change.actor)}${listener}`,
       `- Motive · ${change.motive}`, `- ${change.kind === "invitation" ? "Invitation" : "Deed"} · ${change.deed}`, `- Effect · ${change.effect}`)
     if (change.cost) lines.push(`- Gave up · ${change.cost}`)
     lines.push(`- Still unresolved · ${change.open || "Nothing"}`, "")
@@ -90,7 +92,7 @@ function appendTurn(previous: StoryLog | undefined, review: Review): StoryLog {
     lines.push("## Review", "", `${solo} solo turns · ${history.length - solo} shared turns`, "",
       ...Array.from(counts, ([name, count]) => `- ${name} × ${count}`), "")
     if (history.some(beat => beat.gateSignal)) {
-      const reached = end.rovers.slice(0, gateCount(history)).map(r => roleFor(r.id))
+      const reached = gateProgress(end.rovers, history).arrived.map(r => roleFor(r.id))
       lines.push(`**Gate arrivals** · ${reached.length} of ${end.rovers.length} · ${reached.join(" → ") || "None"}`, "")
     }
   }

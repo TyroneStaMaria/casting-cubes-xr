@@ -1,5 +1,5 @@
 import {
-  encounterRange, farmAnimals, farmGate, gateCount, maxRobots, maxSteps, minRobots, signalTurn, storyTurns,
+  encounterRange, farmAnimals, farmGate, gateProgress, maxRobots, maxSteps, minRobots, signalTurn, storyTurns,
   type Primitive, type Proximity, type SimulatorState, type StoryBeat, type StoryChange, type StoryRequest, type Visit,
 } from "@casting-cubes/contracts"
 import { crossedZones, distanceToPlace, facesPlace, placeAt, visitFor, zoneSize, type Zone } from "./landmarks.ts"
@@ -199,7 +199,8 @@ export function choicesFor(rovers: Rover[], library: readonly Primitive[], histo
   const towardGoal: Candidate[] = []
   const destinations = goal === undefined ? zones : zones.filter(z => z.id === goal)
   const gate = farm ? zones.find(z => z.id === farmGate) : undefined
-  const next = gate ? gateCount(history) + 1 : undefined
+  const { arrived, waiting } = gateProgress(rovers, history)
+  const next = gate ? waiting[0]?.id : undefined
   const occupiedGate = gate && rovers.some(r => distanceToPlace(r, gate) === 0)
   const past = history.flatMap(beat => beat.actions)
   const focus = history[0]?.change
@@ -282,13 +283,13 @@ export function choicesFor(rovers: Rover[], library: readonly Primitive[], histo
   const travels = (c: Choice) => arrives(c) || c.visit?.relation === "pass" || c.visit?.relation === "approach"
   const entersGate = (c: Choice) => c.visit?.zone === farmGate && c.visit.relation === "arrive"
 
-  if (gate && next && next <= rovers.length && (goal === undefined || goal === farmGate)) {
+  if (gate && next && (goal === undefined || goal === farmGate)) {
     // Spread Auto arrivals through the story, leaving the last turn for the payoff.
     // A human can call the next animal sooner. Helpers can still act between arrivals.
-    const due = history.length + 1 >= Math.floor((storyTurns - 1) * next / rovers.length)
+    const due = history.length + 1 >= Math.floor((storyTurns - 1) * (arrived.length + 1) / rovers.length)
     if (occupiedGate) {
       if (preferChoice(c => c.departure === farmGate)) {
-        preferChoice(c => rovers.every(r => r.id < next || r.id === c.rover || distance(c.end, r) >= encounterRange))
+        preferChoice(c => waiting.every(r => r.id === c.rover || distance(c.end, r) >= encounterRange))
         const space = Math.max(...choices.map(c => distanceToPlace(c.end, gate)))
         preferChoice(c => distanceToPlace(c.end, gate) >= Math.min(clearance, space - 3))
       }
@@ -386,11 +387,11 @@ export function choicesFor(rovers: Rover[], library: readonly Primitive[], histo
     let options = preferProgress(all.filter(c => c.rover === id && (!gate || !entersGate(c))))
     // While the gate clears, let the next animal get ready. Other helpers
     // should neither crowd the exit nor drift out of reach of their turn.
-    if (gate && next && next <= rovers.length && !performers.length) {
+    if (gate && next && !performers.length) {
       const nearest = Math.min(...options.map(c => distance(c.end, gate)))
       const ready = options.filter(c => {
         if (id === next) return distance(c.end, gate) <= nearest + 2
-        if (id < next) return distanceToPlace(c.end, gate) >= clearance
+        if (arrived.some(r => r.id === id)) return distanceToPlace(c.end, gate) >= clearance
         return distance(c.end, gate) <= distance(rover, gate) && distanceToPlace(c.end, gate) >= 20
       })
       if (ready.length) options = ready

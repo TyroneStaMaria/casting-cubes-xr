@@ -1,5 +1,5 @@
 import {
-  Dialogue, encounterRange, farmAnimals, gateCount, GateSignal, signalTurn,
+  Dialogue, encounterRange, farmAnimals, gateProgress, GateSignal, signalTurn,
   type Primitive, type StoryRequest, type StoryResult,
 } from "@casting-cubes/contracts"
 import { Option, Schema } from "effect"
@@ -85,10 +85,9 @@ export function worldFor(request: StoryRequest, cast: readonly string[], landmar
   const rovers = request.state.rovers.map(r => ({ ...r, role: cast[r.id - 1] }))
   const placed = request.zones?.map(z => ({ ...z, name: placeName(z.id), purpose: purposes?.[z.id] }))
   const { performers, goal } = request.guidance ?? {}
-  const order = request.farm ? rovers.map(r => r.role) : undefined
-  const arrived = order ? gateCount(request.history) : 0
-  const gate = order && {
-    order, arrived: order.slice(0, arrived), next: order[arrived] ?? null,
+  const progress = request.farm ? gateProgress(rovers, request.history) : undefined
+  const gate = progress && {
+    order: rovers.map(r => r.role), arrived: progress.arrived.map(r => r.role), next: progress.waiting[0]?.role ?? null,
     signal: request.history[signalTurn - 1]?.gateSignal,
   }
   const guidance = performers?.length || goal !== undefined || gate
@@ -229,7 +228,7 @@ distinct from its acceptance. Never invent unseen deeds.`, {
     })
     const moves = new Set(options.flatMap(o => o.primitives))
     const action = options.length ? Schema.NullOr(Schema.Literals(options.map(o => o.action))) : Schema.Null
-    const target = Schema.NullOr(Schema.Literals(others.map(o => o.rover)))
+    const target = others.length ? Schema.NullOr(Schema.Literals(others.map(o => o.rover))) : Schema.Null
     const rawMemory = request.characters?.find(c => c.rover === rover)
     const memory = rawMemory && {
       outlook: rawMemory.outlook,
@@ -253,7 +252,10 @@ null to react in place without moving. If options is empty you cannot move and
 cannot enter or use a place where here is false. Set target to the rover you
 address or react toward, or null. Suggest short first-person words (empty if
 silent). Only a nearby target or one in the option's inEarshot can hear you.
-${decide ? `Old MacDonald read the roll. A voice in the fog called the last name first.
+${decide && !others.length ? `You are alone. A voice in the fog called your name.
+Decide whether to call back or make a silent sign. Explain your own reason in
+intent, choose gateSignal and suggest an action. Leave target null.` :
+decide ? `Old MacDonald read the roll. A voice in the fog called the last name first.
 Decide for yourself how to answer. Calling back may reassure a friend or confuse
 the order. A silent sign may go unseen. Choose gateSignal from your own experience,
 explain your reason in intent and suggest a supporting action. The others will

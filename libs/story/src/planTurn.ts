@@ -13,7 +13,7 @@ export function planTurn(actors: Rover[], current: StorySession, setup: XrSetup,
   const offered = new Set(choices.flatMap(group => group.flatMap(c => c.primitives)))
   const payload: StoryRequest = {
     story, history, state: snapshot(actors), beatNumber: history.length + 1,
-    cast: current.cast?.slice(0, actors.length),
+    cast: current.cast,
     characters: current.characters.filter(c => actors.some(r => r.id === c.rover)),
     guidance, farm, landmarks: farm ? farmLandmarks : current.landmarks, purposes: farm ? farmPurposes : current.purposes,
     zones: zones.map(z => ({ ...z, occupants: actors.filter(r => placeAt(r, zones) === z.id).map(r => r.id) })),

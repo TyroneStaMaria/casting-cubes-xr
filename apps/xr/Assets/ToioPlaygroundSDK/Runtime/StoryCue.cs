@@ -54,9 +54,15 @@ namespace toio.Playground
     }
 
     [Serializable]
-    internal sealed class StoryPose
+    internal class StoryPose
     {
         public float x, y, heading;
+    }
+
+    [Serializable]
+    internal sealed class StoryRover : StoryPose
+    {
+        public int id;
     }
 
     [Serializable]
@@ -72,7 +78,7 @@ namespace toio.Playground
     {
         public StorySetup setup;
         public string session;
-        public StoryPose[] rovers;
+        public StoryRover[] rovers;
         public List<int> performers;
         public int goal;
     }
