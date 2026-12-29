@@ -307,14 +307,14 @@ namespace toio.Playground
             return kept.ConvertAll(i => samples[i]).ToArray();
         }
 
-        static Vector2 Direction(float degrees)
+        internal static Vector2 Direction(float degrees)
         {
             float angle = degrees * Mathf.Deg2Rad;
             var axis = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
             return degrees % 90 == 0 ? new Vector2(Round(axis.x), Round(axis.y)) : axis;
         }
 
-        static Vector2 Rotate(Vector2 axis, Vector2 p) =>
+        internal static Vector2 Rotate(Vector2 axis, Vector2 p) =>
             new(axis.x * p.x - axis.y * p.y, axis.y * p.x + axis.x * p.y);
 
         static void DrawPath(List<Vector2> line, Vector2 start, Vector2 axis, StorySample[] path)

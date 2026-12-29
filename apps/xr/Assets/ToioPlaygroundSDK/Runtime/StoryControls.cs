@@ -9,9 +9,10 @@ namespace toio.Playground
     // movement or place a landmark, never fall through to manual driving.
     internal sealed class StoryControls
     {
-        enum Page { Performance, Setup, Library, Teach, Guide }
+        enum Page { Performance, Setup, Library, Teach, Path, Guide }
         readonly StoryDirector story;
         readonly StoryTeaching teaching;
+        readonly StoryWaypoints waypoints;
         readonly ToioManager manager;
         readonly PlaygroundPanel panel;
         readonly PlaygroundInk ink;
@@ -23,9 +24,10 @@ namespace toio.Playground
         Page page;
         (StoryMovement movement, Vector2 position, float heading) guide;
         int actorIndex, movementIndex, placeIndex, nameIndex, textPage;
-        bool placing, readAhead;
+        bool placing, readAhead, pathFromCubes;
         public bool Open { get; private set; }
-        public bool Capturing => teaching.Active;
+        public bool Capturing => teaching.Active || waypoints.Active;
+        public bool LibraryFull => Library.Count >= StorySetup.MaxMovements;
         ToioActor Teacher => manager.actors[actorIndex];
         List<StoryMovement> Library => story.Setup.library;
         List<StoryZone> Zones => story.Setup.zones;
@@ -42,12 +44,15 @@ namespace toio.Playground
             this.notify = notify;
             story = new StoryDirector(manager, server);
             teaching = new StoryTeaching(manager.board, notify);
+            waypoints = new StoryWaypoints(manager.board, story, notify);
         }
 
-        public void Enter()
+        public void Enter(int pathActor = -1)
         {
             Open = true;
-            Show(Page.Library);
+            pathFromCubes = pathActor >= 0;
+            if (pathFromCubes) actorIndex = pathActor;
+            Show(pathFromCubes ? Page.Path : Page.Library);
         }
 
         public void Close()
@@ -67,7 +72,12 @@ namespace toio.Playground
         {
             bool keepDraft = Open && story.Previewing != null;
             story.Stop(keepDraft ? null : reason);
-            if (!keepDraft) teaching.Clear();
+            if (!keepDraft)
+            {
+                teaching.Clear();
+                waypoints.Clear();
+                nameIndex = 0;
+            }
             readAhead = placing = false;
             textPage = 0;
             guide = default;
@@ -77,7 +87,7 @@ namespace toio.Playground
         void Show(Page next)
         {
             Stop();
-            page = Library.Count == 0 ? Page.Teach : next;
+            page = next == Page.Library && Library.Count == 0 ? Page.Teach : next;
             rebuild();
         }
 
@@ -90,19 +100,34 @@ namespace toio.Playground
             }
             // Reposition the guide if the user moves the cube by hand. During a
             // preview it stays on the original route as the cube travels along it.
-            if (story.Previewing != null) return;
-            var movement = page == Page.Library ? Library[movementIndex] : teaching.Draft;
-            if (movement == null) return;
+            if (story.Previewing != null || waypoints.Active) return;
+            var movement = page == Page.Library ? Library[movementIndex] :
+                page == Page.Path ? waypoints.Draft : teaching.Draft;
+            if (movement == null && page != Page.Path) return;
             if (!Teacher || !Teacher.IsTracked)
             {
-                if (guide.movement != null) ink.StoryPath(null, Mint);
+                if (guide != default) ink.StoryPath(null, Mint);
                 guide = default;
                 return;
             }
             var pose = (movement, Teacher.MatPosition, Teacher.Heading);
             if (guide == pose) return;
             guide = pose;
-            ink.StoryPath(StoryTeaching.Trace(Teacher, movement), Mint);
+            var line = movement == null ? null : StoryTeaching.Trace(Teacher, movement);
+            ink.StoryPath(line, Mint, page == Page.Path);
+            if (page == Page.Path)
+            {
+                if (line == null) ink.Waypoint(Teacher.MatPosition, Teacher.Heading, Amber);
+                else DrawPoint(line[^2], line[^1], false);
+            }
+        }
+
+        void DrawPoint(Vector2 from, Vector2 target, bool pending)
+        {
+            var delta = target - from;
+            float heading = delta == Vector2.zero ? Teacher.Heading : Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
+            ink.Waypoint(target, heading, pending && waypoints.Problem != null ? Color.red : Amber,
+                pending ? from : null);
         }
 
         public string Hint()
@@ -113,9 +138,15 @@ namespace toio.Playground
                 ? ToioMRSetup.OnHeadset ? "Pinch just above the mat to place the outline." : "Click the mat to place the outline."
                 : "Choose performers or leave on Auto. A target applies to the next turn only.";
             if (story.Previewing != null) return "Keep the mat clear. The cube stays at its new position.";
-            if (page is Page.Library or Page.Teach)
+            if (page is Page.Library or Page.Teach or Page.Path)
             {
                 if (!Teacher || !Teacher.IsTracked) return $"Place cube {actorIndex + 1} on the mat.";
+                if (page == Page.Path)
+                {
+                    if (waypoints.Active) return waypoints.Problem ??
+                        (ToioMRSetup.OnHeadset ? "Open your hand to place this point." : "Release to place this point.");
+                    if (waypoints.Draft == null) return "The cube stays still while you place points.";
+                }
                 if (teaching.Turning)
                 {
                     int degrees = teaching.Degrees;
@@ -134,7 +165,7 @@ namespace toio.Playground
 
         public void Build()
         {
-            ink.StoryZones(page is Page.Teach or Page.Library ? null : Zones.ConvertAll(z => z.Bounds));
+            ink.StoryZones(page is Page.Teach or Page.Path or Page.Library ? null : Zones.ConvertAll(z => z.Bounds));
             if (story.Previewing is { } preview)
             {
                 panel.Section($"PREVIEWING    /    CUBE {actorIndex + 1}");
@@ -149,6 +180,7 @@ namespace toio.Playground
                 case Page.Guide: Guide(); break;
                 case Page.Library: Movements(); break;
                 case Page.Teach: Teach(); break;
+                case Page.Path: TeachPath(); break;
             }
         }
 
@@ -209,6 +241,11 @@ namespace toio.Playground
         void Preview(StoryMovement movement)
         {
             story.Preview(actorIndex, movement);
+            if (page == Page.Path && story.Previewing != null)
+            {
+                guide = default;
+                ink.StoryPath(StoryTeaching.Trace(Teacher, movement), Mint, true);
+            }
             rebuild();
         }
 
@@ -216,7 +253,7 @@ namespace toio.Playground
         {
             movementIndex = Mathf.Clamp(movementIndex, 0, Library.Count - 1);
             var movement = Library[movementIndex];
-            bool full = Library.Count == StorySetup.MaxMovements;
+            bool full = LibraryFull;
             panel.Section($"MOVEMENTS    {Library.Count} / {StorySetup.MaxMovements}");
             panel.Note(movement.name + "\n" + movement.Description);
             void Select(int step)
@@ -257,23 +294,45 @@ namespace toio.Playground
             panel.Section("TEACH A MOVEMENT");
             panel.Note(ToioMRSetup.OnHeadset ? "Pinch to draw. To turn, face your palm down, spread and curl your fingers, then twist like a dial."
                 : "Left-drag to draw a path. Right-drag an arc around the cube to rotate.");
-            panel.Row(($"Cube {actorIndex + 1}", ChangeActor, default), ("Clear", () => Show(Page.Teach), default));
+            panel.Row(($"Cube {actorIndex + 1}", ChangeActor, default), draft == null
+                ? ("Teach path", () => { pathFromCubes = false; Show(Page.Path); }, Mint)
+                : ("Clear", () => Show(Page.Teach), default));
+            if (draft == null) panel.Note(ToioMRSetup.OnHeadset
+                ? "Choose Teach path to place points with a fist. While drawing, hold still to add a pause."
+                : "Choose Teach path to place points one at a time. While drawing, hold still to add a pause.");
+            DraftControls(draft, Library.Count == 0 ? "Back to cubes" : "Cancel",
+                Library.Count == 0 ? BackToCubes : () => Show(Page.Library));
+        }
+
+        void TeachPath()
+        {
+            var draft = waypoints.Draft;
+            panel.Section($"TEACH PATH    /    CUBE {actorIndex + 1}");
+            panel.Note(ToioMRSetup.OnHeadset
+                ? "Drag the ghost with a fist. Open your hand to place a point. Start the next drag anywhere on the mat."
+                : "Left-drag the ghost and release to place a point. Start each drag anywhere on the mat.");
+            panel.Row(("Undo", draft == null ? null : () => { waypoints.Undo(); story.Stop(); rebuild(); }, default),
+                ("Clear", draft == null ? null : () => Show(Page.Path), default));
+            if (draft == null) panel.Note("Each point adds a straight leg. A red ghost cannot be placed.");
+            DraftControls(draft, "Cancel", pathFromCubes ? BackToCubes : () => Show(Page.Teach));
+        }
+
+        void DraftControls(StoryMovement draft, string cancelLabel, Action cancel)
+        {
             if (draft != null)
             {
                 draft.name = MovementName(draft);
                 panel.Note(draft.name + "\n" + draft.Description);
-                panel.Row(("Another name", () => { nameIndex++; rebuild(); }, default),
-                    ("Preview", () => Preview(draft), default));
             }
-            else panel.Note(ToioMRSetup.OnHeadset ? "Hold still to add a pause. Open your hand to finish, then save your movement."
-                : "Hold still to add a pause. Release the mouse to finish, then save your movement.");
+            // Keep Preview away from the previous Cancel position when the first point lands.
+            panel.Row(("Another name", draft == null ? null : () => { nameIndex++; rebuild(); }, default),
+                ("Preview", draft == null ? null : () => Preview(draft), default));
             panel.Row(("Save", draft == null ? null : () =>
             {
                 Library.Add(draft);
                 movementIndex = Library.Count - 1;
                 Show(Page.Library);
-            }, draft != null ? Mint : default), Library.Count == 0
-                ? ("Back to cubes", BackToCubes, default) : ("Cancel", () => Show(Page.Library), default));
+            }, draft != null ? Mint : default), (cancelLabel, cancel, default));
         }
 
         void Guide()
@@ -329,6 +388,20 @@ namespace toio.Playground
         {
             hit = default;
             if (story.Previewing != null) return false;
+            if (page == Page.Path)
+            {
+                bool held = waypoints.Active;
+                var draft = waypoints.Draft;
+                bool used = waypoints.Update(setup, Teacher, out hit);
+                if (waypoints.Active) DrawPoint(waypoints.From, waypoints.Target, true);
+                else if (held)
+                {
+                    guide = default;
+                    if (!Teacher || !Teacher.IsTracked) ink.StoryPath(null, Mint);
+                    if (draft != waypoints.Draft) { story.Stop(); rebuild(); }
+                }
+                return used;
+            }
             if (page == Page.Teach)
             {
                 var draft = teaching.Draft;

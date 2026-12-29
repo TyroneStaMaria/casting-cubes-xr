@@ -193,7 +193,7 @@ namespace toio.Playground
         }
 
         // One small mask for the icon, slider knobs and rounded ends of the grip.
-        static Sprite Disk()
+        internal static Sprite Disk()
         {
             if (disk) return disk;
             var mask = new Texture2D(64, 64, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };

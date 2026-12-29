@@ -119,7 +119,7 @@ namespace toio.Playground
             else
             {
                 panel.Section("01     CUBES");
-                panel.Row(("Connect", Connect, default));
+                panel.Row(("Connect", Connect, default), ("Teach path", () => OpenStory(true), default));
                 panel.Row(("Select all", () => gesture.Select(_ => true), default), ("Deselect", gesture.Deselect, default));
                 panel.Row(("Slower", () => ChangeSpeed(-ToioManager.SpeedStep), default),
                     ($"Speed {manager.DriveSpeed}", null, Mint),
@@ -133,21 +133,29 @@ namespace toio.Playground
                 panel.Row(("Align board", () => { Stop(); setupPage = true; setup.Status = ""; BuildPanel(); }, default),
                     ("Stop all", Stop, Amber));
                 panel.Section("03     STORY & SESSION");
-                panel.Row(("Human-led", OpenStory, Mint),
+                panel.Row(("Human-led", () => OpenStory(), Mint),
                     (recorder.IsRecording ? "Save" : "Record", Record, recorder.IsRecording ? Amber : default),
                     (recorder.IsReplaying ? "End replay" : "Replay", Replay, recorder.IsReplaying ? Mint : default));
             }
             nextStatus = 0;
         }
 
-        void OpenStory()
+        void OpenStory(bool path = false)
         {
             if (!Playing) { Notify("Finish replay before starting a story."); return; }
             if (manager.actors.Length == 0) { Notify("Assign a cube to teach a movement."); return; }
+            int pathActor = -1;
+            if (path)
+            {
+                if (gesture.Selected.Count == 1)
+                    pathActor = System.Array.FindIndex(manager.actors, a => a && a.CanMove && gesture.Selected.ContainsKey(a));
+                if (pathActor < 0) { Notify("Lasso one cube to teach a path."); return; }
+                if (story.LibraryFull) { Notify("Library full. Remove a movement in Human-led first."); return; }
+            }
             Stop();
             gesture.Deselect();
             editingBlocks = false;
-            story.Enter();
+            story.Enter(pathActor);
         }
 
         void ChangeSpeed(int step)

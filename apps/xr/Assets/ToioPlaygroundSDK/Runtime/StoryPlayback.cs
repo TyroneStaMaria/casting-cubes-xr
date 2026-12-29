@@ -95,16 +95,24 @@ namespace toio.Playground
             return true;
         }
 
+        // Check the proposed leg at the same spacing as playback, without starting a track.
+        public bool WaypointClear(ToioActor actor, Vector2 from, Vector2 to) =>
+            actor.CanMove && Clear(actor, from, to, 0, Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(from, to))));
+
         // Check each synchronized segment, including stationary peers.
         // During playback check actual positions through the SDK's predicted stop.
-        bool Clear(ToioActor actor, Vector2 from, Vector2 to, int sample = -1)
+        bool Clear(ToioActor actor, Vector2 from, Vector2 to, int sample = -1, int wallSteps = 1)
         {
             if (!manager.board.TryGetMatTarget(from, out _) || !manager.board.TryGetMatTarget(to, out _))
                 return false;
-            var point = new MathUtils.Vector(to.x, to.y);
             foreach (var wall in actor.Navigator.Walls())
+            for (int i = 1; i <= wallSteps; i++)
+            {
+                var p = wallSteps == 1 ? to : Vector2.Lerp(from, to, (float)i / wallSteps);
+                var point = new MathUtils.Vector(p.x, p.y);
                 if (wall.DistToPoint_TruncatedByEnds(point) < actor.Navigator.avoid.margin + wall.margin)
                     return false;
+            }
             foreach (var peer in manager.Manager.navigators)
             {
                 var cube = peer.cube;

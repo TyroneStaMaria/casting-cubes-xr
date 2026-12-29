@@ -145,6 +145,9 @@ namespace toio.Playground
             Message = null;
         }
 
+        public bool WaypointClear(ToioActor actor, Vector2 from, Vector2 to) =>
+            playback.WaypointClear(actor, from, to);
+
         public void Preview(int actorIndex, StoryMovement movement)
         {
             if (Loading || playback.Active || Ready != null) return;

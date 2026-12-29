@@ -121,9 +121,15 @@ All `Assets/`, `Builds/`, and `Library/` paths below are relative to `apps/xr/`.
 
 ### Teach on the mat
 
-**Human-led** starts with an empty movement library. Choose the demonstration cube and start with an open hand above the mat. Pinch and trace a path, pausing wherever you want the character to wait. To teach a turn, hold your palm down, spread your fingers and curl them loosely around an imaginary dial. Twist your wrist in place. Open your hand to finish. In desktop Play Mode, left-drag a path or right-drag an arc around the cube. Near-straight strokes are straightened on release. Turns are rounded to 5°.
+**Human-led** starts with an empty movement library. To teach a path one point at a time, lasso **one** cube under **Cubes** and choose **Teach path**. You can also choose a demonstration cube and **Teach path** on the teaching screen.
 
-The cube stays still while you teach. Check the guide and clear the path before choosing **Preview**. **Preview moves the selected cube** from its current pose, whether the movement is a draft or already saved. It stops at the end and stays there. **Stop preview** interrupts the motion and keeps your draft. A blocked or off-mat route cannot start. Teaching and previews work offline and leave the story at its last completed turn.
+1. Start with an open hand above the mat. Make a fist, drag the amber ghost and open your hand to place a numbered point. In desktop Play Mode, left-drag and release.
+2. Start each new drag anywhere on the mat. The ghost continues from the last point. Each leg is straight, and time spent between drags adds no pause. A red leg cannot be placed. Losing hand tracking discards only the unfinished leg.
+3. **Undo** removes the last point. **Clear** starts the path again. **Cancel** discards the draft. **Save** keeps the path relative to the cube’s starting position and heading.
+
+For a freehand movement on the teaching screen, pinch and trace a path, pausing wherever you want the character to wait. To teach a turn, hold your palm down, spread your fingers and curl them loosely around an imaginary dial. Twist your wrist in place. Open your hand to finish. In desktop Play Mode, left-drag a path or right-drag an arc around the cube. Near-straight strokes are straightened on release. Turns are rounded to 5°.
+
+The cube stays still while you teach. Check the guide and clear the path before choosing **Preview**. **Preview moves the selected cube** from its current pose, whether the movement is a draft or already saved. It stops at the end and stays there. **Stop preview** interrupts the motion and keeps your draft. The guide then follows the cube’s new pose. A blocked or off-mat route cannot start. Teaching and previews work offline and leave the story at its last completed turn.
 
 Use **Another name** to cycle through suggestions and **Save** to keep a movement for this session. XR accepts up to 12 movements, with up to 30 seconds per drawing. To return to teaching, choose **Movements → Teach another**. Removing the last movement opens teaching automatically.
 

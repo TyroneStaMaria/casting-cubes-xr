@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.UI;
 using System.Collections.Generic;
 
 namespace toio.Playground
@@ -10,6 +11,9 @@ namespace toio.Playground
         readonly Material material;
         readonly ToioBoard board;
         readonly LineRenderer beam, cursor, outline, lasso, storyPath;
+        readonly LineRenderer ghost, nextLeg;
+        readonly RectTransform waypointLabels;
+        readonly List<RectTransform> labels = new();
         readonly LineRenderer otherBeam, otherCursor;
         readonly LineRenderer[] corners = new LineRenderer[4];
         readonly LineRenderer[] stems = new LineRenderer[4], hoops = new LineRenderer[4];
@@ -36,6 +40,26 @@ namespace toio.Playground
             storyPath.numCapVertices = 2;
             storyPath.transform.localPosition = Vector3.up * .0018f;
             storyPath.enabled = false;
+            nextLeg = Line(board.transform, "Next leg", .002f, PlaygroundPanel.Amber);
+            nextLeg.positionCount = 2;
+            nextLeg.transform.localPosition = Vector3.up * .002f;
+            ghost = Line(board.transform, "Path ghost", .0025f, PlaygroundPanel.Amber);
+            const float r = .016f;
+            ghost.loop = true;
+            ghost.positionCount = 7;
+            ghost.SetPositions(new[] {
+                new Vector3(-r, 0, -r), new Vector3(r, 0, -r), new Vector3(r, 0, r),
+                new Vector3(.007f, 0, r), new Vector3(0, 0, r + .007f),
+                new Vector3(-.007f, 0, r), new Vector3(-r, 0, r)
+            });
+            nextLeg.enabled = ghost.enabled = false;
+            var canvas = new GameObject("Waypoints", typeof(Canvas)).GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.WorldSpace;
+            waypointLabels = (RectTransform)canvas.transform;
+            waypointLabels.SetParent(board.transform, false);
+            waypointLabels.localRotation = Quaternion.Euler(90, 0, 0);
+            waypointLabels.localPosition = Vector3.up * .004f;
+            waypointLabels.localScale = Vector3.one * .00034f;
             storyZoneRoot = new GameObject("Story zones").transform;
             storyZoneRoot.SetParent(board.transform, false);
             storyZoneRoot.localPosition = Vector3.up * .0012f;
@@ -261,9 +285,51 @@ namespace toio.Playground
             }
         }
 
-        internal void StoryPath(IReadOnlyList<Vector2> points, Color color)
+        internal void Waypoint(Vector2 target, float heading, Color color, Vector2? from = null)
+        {
+            ghost.enabled = true;
+            ghost.transform.localPosition = board.MatToLocal(target) + Vector3.up * .027f;
+            ghost.transform.rotation = board.MatRotation(heading);
+            Tint(ghost, color);
+            nextLeg.enabled = from.HasValue;
+            if (!from.HasValue) return;
+            nextLeg.SetPosition(0, board.MatToLocal(from.Value));
+            nextLeg.SetPosition(1, board.MatToLocal(target));
+            Tint(nextLeg, color);
+        }
+
+        RectTransform Number(int index)
+        {
+            var dot = new GameObject($"Point {index}", typeof(Image)).GetComponent<Image>();
+            dot.rectTransform.SetParent(waypointLabels, false);
+            dot.rectTransform.sizeDelta = new Vector2(52, 52);
+            dot.sprite = PlaygroundPanel.Disk();
+            dot.color = PlaygroundPanel.Mint;
+            var text = new GameObject("Number", typeof(Text)).GetComponent<Text>();
+            text.rectTransform.SetParent(dot.transform, false);
+            text.rectTransform.sizeDelta = dot.rectTransform.sizeDelta;
+            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            text.fontSize = 34;
+            text.fontStyle = FontStyle.Bold;
+            text.alignment = TextAnchor.MiddleCenter;
+            text.color = new Color32(14, 26, 40, 255);
+            text.text = index.ToString();
+            return dot.rectTransform;
+        }
+
+        internal void StoryPath(IReadOnlyList<Vector2> points, Color color, bool numbered = false)
         {
             int count = points?.Count ?? 0;
+            ghost.enabled = nextLeg.enabled = false;
+            int markers = numbered ? count - 1 : 0;
+            while (labels.Count < markers) labels.Add(Number(labels.Count + 1));
+            for (int i = 0; i < labels.Count; i++)
+            {
+                labels[i].gameObject.SetActive(i < markers);
+                if (i >= markers) continue;
+                var p = board.MatToLocal(points[i + 1]);
+                labels[i].anchoredPosition = new Vector2(p.x, p.z) / waypointLabels.localScale.x;
+            }
             if (count < 2)
             {
                 storyPath.enabled = false;

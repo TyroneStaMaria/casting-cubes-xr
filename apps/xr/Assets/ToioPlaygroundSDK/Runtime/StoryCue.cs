@@ -21,7 +21,7 @@ namespace toio.Playground
         {
             "turn" => $"Turn {(degrees < 0 ? "left" : "right")} {Math.Abs(degrees)}°",
             "move" => $"{(dots < 0 ? "Backward" : "Forward")} {Math.Abs(dots)} dots",
-            _ => $"Drawn path   /   {samples[^1].ms / 1000f:0.0} s"
+            _ => $"Path   /   {samples[^1].ms / 1000f:0.0} s"
         };
     }
 
