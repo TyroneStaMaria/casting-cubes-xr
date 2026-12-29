@@ -1,4 +1,4 @@
-import { memo, useRef, type PointerEvent } from "react"
+import { memo, useRef, type PointerEvent, type ReactNode } from "react"
 import { farmGate } from "@casting-cubes/contracts"
 import { X } from "lucide-react"
 import { placeAt, zoneSize, type Zone } from "@casting-cubes/story/landmarks"
@@ -11,6 +11,15 @@ export function RoverBody() {
     <g>
       <rect className="cube" x="-11" y="-11" width="22" height="22" rx="3" fill="#edf3f7" stroke="currentColor" />
       <path d="M-3 -7h6" stroke="#425468" strokeWidth="1.5" strokeLinecap="round" />
+    </g>
+  )
+}
+
+export function MatCube({ heading }: { heading: number }) {
+  return (
+    <g transform={`rotate(${heading + 90})`}>
+      <path d="M0 -21.5L3.3 -17.7H-3.3Z" fill="currentColor" />
+      <g className="shell"><RoverBody /></g>
     </g>
   )
 }
@@ -115,6 +124,16 @@ function Grid() {
   )
 }
 
+export function MatBase({ showGrid, children }: { showGrid: boolean; children: ReactNode }) {
+  return <>
+    {showGrid && <Grid />}
+    {children}
+    <rect x={limits.x.min} y={limits.y.min} width={mat.width - 2 * mat.margin}
+      height={mat.height - 2 * mat.margin} rx="2" className="boundary" />
+    <path className="corners" d="M120 172v-6q0-2 2-2h6 M372 164h6q2 0 2 2v6 M380 328v6q0 2-2 2h-6 M128 336h-6q-2 0-2-2v-6" />
+  </>
+}
+
 const Guide = memo(function Guide({ path, turning }: { path: Pose[]; turning: boolean }) {
   const start = path[0]
   const end = path[path.length - 1]
@@ -176,7 +195,7 @@ type Props = {
   aim: (point: Point) => void
 }
 
-function toMat(event: PointerEvent, svg: SVGSVGElement) {
+export function toMat(event: PointerEvent, svg: SVGSVGElement) {
   const screen = new DOMPoint(event.clientX, event.clientY)
   return screen.matrixTransform(svg.getScreenCTM()!.inverse())
 }
@@ -342,11 +361,9 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
         if (placement?.preview && !placing.current) teaching?.setPlacement({ id: placement.id })
       }}
       onLostPointerCapture={() => { endPlacementDrag(); drag.current = null; teaching?.setRecording(null) }}>
-      {showGrid && <Grid />}
-      {teaching && <Landmarks story={teaching} occupied={occupied} />}
-      <rect x={limits.x.min} y={limits.y.min} width={mat.width - 2 * mat.margin}
-        height={mat.height - 2 * mat.margin} rx="2" className="boundary" />
-      <path className="corners" d="M120 172v-6q0-2 2-2h6 M372 164h6q2 0 2 2v6 M380 328v6q0 2-2 2h-6 M128 336h-6q-2 0-2-2v-6" />
+      <MatBase showGrid={showGrid}>
+        {teaching && <Landmarks story={teaching} occupied={occupied} />}
+      </MatBase>
       {demonstration && <g color="#6fe7dc"><Guide path={demonstration} turning={movement?.kind === "turn"} /></g>}
       {rovers.map(r => r.motion && <g key={r.id} className={`rover-${r.id}`}>
         <Guide path={r.motion.path} turning={false} />
@@ -361,10 +378,7 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
           {(performers?.length ? performers.includes(r.id) : r.id === selected.id) && (
             <circle r="16" stroke="currentColor" strokeWidth={performers?.length ? 1.5 : 0.85} fill="currentColor" fillOpacity=".11" />
           )}
-          <g transform={`rotate(${r.heading + 90})`}>
-            <path d="M0 -21.5L3.3 -17.7H-3.3Z" fill="currentColor" />
-            <g className="shell"><RoverBody /></g>
-          </g>
+          <MatCube heading={r.heading} />
           <text className="rover-label" y={above[i] ? -labelGap : labelGap}>
             {teaching?.roleFor(r.id) ?? `Rover ${r.id}`}
             {occupied[i] !== undefined && (

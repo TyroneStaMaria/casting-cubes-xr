@@ -5,6 +5,7 @@ import { NodeHttpServer, NodeRuntime } from "@effect/platform-node"
 import { Config, Effect, Layer, Ref } from "effect"
 import { HttpRouter } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
+import { directPigs } from "./pigs.ts"
 import { nextBeat, suggestNames } from "./story.ts"
 import { checkSetup, prepareXr } from "./xrStory.ts"
 
@@ -26,6 +27,7 @@ const sharedSetup = Ref.makeUnsafe<XrSetup | null>(null)
 const story = HttpApiBuilder.group(Api, "story", (handlers) =>
   handlers
     .handle("next", ({ payload }) => nextBeat(payload))
+    .handle("direct", ({ payload }) => directPigs(payload))
     .handle("shareSetup", ({ payload }) => checkSetup(payload).pipe(Effect.andThen(Ref.set(sharedSetup, payload))))
     .handle("loadSetup", () => Ref.get(sharedSetup))
     .handle("prepareXr", ({ payload }) => prepareXr(payload))

@@ -1,0 +1,52 @@
+.directed { cursor: default; -webkit-touch-callout: none }
+.directed[data-step="lasso"] { cursor: crosshair }
+.directed[data-step="fist"] { cursor: grab }
+.directed[data-step="fist"]:active { cursor: grabbing }
+.directed > * { pointer-events: none }
+.directed .grid text { display: none }
+.directed .landmark > g { opacity: .58 }
+.directed .landmark[data-active="true"] > g { opacity: 1 }
+.directed .landmark[data-active="true"] text { fill: white }
+.directed .clearance {
+  fill: #ffbc95;
+  fill-opacity: .06;
+  stroke: #ffbc95;
+  stroke-width: .6;
+  stroke-dasharray: 2 2;
+}
+.directed .cube-id { font-size: 7px; font-weight: 750; fill: #172b3b }
+.director-caption { grid-area: 2 / 1 }
+.director-caption .hints + .caption { padding-top: 0 }
+.director [role="status"] { overflow-wrap: anywhere }
+.director [role="status"] strong { font-size: 15px; font-weight: 580 }
+.director .cast { flex: 1; gap: 7px }
+.cast .row-heading {
+  gap: 9px;
+  flex: 1;
+  min-height: 40px;
+  padding: 6px 10px;
+  background: #f7f9fb;
+  border-radius: 9px;
+  border: 1px solid transparent;
+}
+.cast .row-heading[aria-current] { background: var(--tint); border-color: var(--edge) }
+.cast b {
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #142637;
+}
+.cast strong { color: #182637; font-weight: 580 }
+.cast span { display: flex; gap: 4px; align-items: center; margin-left: auto; color: var(--muted); font-size: 13px }
+.cast [aria-current] span { color: #182637; font-weight: 550 }
+.director .controls p { display: flex; gap: 10px }
+.controls .lucide { flex: none; margin-top: 2px }
+.controls [aria-current="step"] { color: var(--teal) }
+@media (max-width: 620px) {
+  .director-caption .hints { margin: 0 0 8px }
+  .directed .rover-label { font-size: 6.5px }
+}

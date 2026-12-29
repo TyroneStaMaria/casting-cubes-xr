@@ -15,6 +15,15 @@ const RoverId = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maxRobo
 export const farmLandmarks = ["Barn", "Gate", "Haystack", "Pond"] as const
 export const farmPurposes = ["Meet & decide", "Take turns", "Find shelter", "Share water"] as const
 export const farmGate = 1
+// In LLM-led mode each cube keeps its role for the whole tale.
+export const pigCast = ["First Pig", "Second Pig", "Third Pig", "Wolf"] as const
+export const pigLandmarks = ["Straw House", "Stick House", "Brick House", "Hill Road"] as const
+export const pigZones = [
+  { id: 0, x: 158, y: 194 },
+  { id: 1, x: 250, y: 194 },
+  { id: 2, x: 342, y: 194 },
+  { id: 3, x: 250, y: 306 },
+] as const
 export const GateSignal = Schema.Literals(["Call back", "Use a silent sign"])
 export type GateSignal = typeof GateSignal.Type
 export const signalTurn = 3
@@ -254,6 +263,39 @@ const XrCue = Schema.Struct({
   session: XrSession,
 })
 
+// A direction contains a destination and a proposed checkpoint. Neither client
+// receives a motor command or a path to play.
+const PigId = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: pigCast.length }))
+const PigPoses = Schema.Array(Schema.Struct({ id: PigId, ...XrPose.fields })).check(Schema.isBetweenLength(4, 4))
+// The user chooses where to stop within the outline. Settle the proposed beat
+// with those measured poses before asking the agents for the next direction.
+const DirectionSession = Schema.fromJsonString(Schema.Struct({
+  history: StoryRequest.fields.history,
+  characters: Schema.Array(CharacterMemory).check(Schema.isMaxLength(4)),
+  pending: Schema.optional(StoryResult),
+}))
+const DirectionRequest = Schema.Struct({
+  session: DirectionSession,
+  rovers: PigPoses,
+  // JsonUtility sends [] for an unset array on the first turn.
+  arrival: Schema.optional(Schema.Union([Schema.Tuple([]), PigPoses])),
+})
+export type DirectionRequest = typeof DirectionRequest.Type
+const Direction = Schema.Struct({
+  number: Schema.Int,
+  total: Schema.Int,
+  rover: PigId,
+  goal: ZoneId,
+  spot: Schema.Struct({ x: Schema.Int, y: Schema.Int }),
+  direction: Schema.String,
+  narration: StoryBeat.fields.narration,
+  cast: Cast.check(Schema.isBetweenLength(4, 4)),
+  landmarks: LandmarkNames,
+  zones: XrSetup.fields.zones.check(Schema.isMinLength(4)),
+  session: DirectionSession,
+})
+export type Direction = typeof Direction.Type
+
 const story = HttpApiGroup.make("story").add(
   HttpApiEndpoint.post("next", "/story/next", {
     payload: StoryRequest,
@@ -270,6 +312,9 @@ const story = HttpApiGroup.make("story").add(
   HttpApiEndpoint.get("loadSetup", "/story/xr/setup", { success: Schema.NullOr(XrSetup) }),
   HttpApiEndpoint.post("prepareXr", "/story/xr/prepare", {
     payload: XrRequest, success: XrCue, error: StoryError,
+  }),
+  HttpApiEndpoint.post("direct", "/story/direct", {
+    payload: DirectionRequest, success: Direction, error: StoryError,
   }),
 )
 

@@ -3,18 +3,23 @@ import { createRoot } from "react-dom/client"
 import { maxRobots, minRobots } from "@casting-cubes/contracts"
 import {
   BookOpen, Bot, Check, Copy, CornerDownLeft, Grid2x2, Hand, MousePointer2, Move, Navigation,
-  Plus, RotateCcw, Square, Target,
+  Plus, RotateCcw, Sparkles, Square, Target,
 } from "lucide-react"
+import { DirectedMat, DirectorCaption, DirectorPanel } from "./DirectedStory"
 import { Playmat, RoverBody } from "./Playmat"
 import { ServerStatus } from "./ServerStatus"
 import { ActionLabel, StoryPanel } from "./StoryPanel"
 import { defaultSpeed } from "@casting-cubes/story/motion"
+import { useDirector } from "./useDirector"
 import { useStory } from "./useStory"
 import {
   advance, limits, mat, occupied, onMat, resizeRovers, snapshot, stopAll, type Point, type Rover,
 } from "@casting-cubes/story/simulation"
 import "./style.css"
 import "./story.css"
+import "./director.css"
+
+type Mode = "story" | "directed" | "rovers"
 
 function RoverRow({ rover, selected, select }: {
   rover: Rover; selected: boolean; select: () => void
@@ -44,12 +49,17 @@ function App() {
   const [selection, select] = useState(1)
   const [speed, setSpeed] = useState(defaultSpeed)
   const [showGrid, setShowGrid] = useState(true)
-  const [showStory, setShowStory] = useState(true)
+  const [mode, setMode] = useState<Mode>("story")
+  const showStory = mode === "story"
+  const directed = mode === "directed"
   const selected = rovers.find(r => r.id === selection)!
   const story = useStory(rovers, setRovers, selected, speed)
+  const director = useDirector()
   const [copyLabel, setCopyLabel] = useState("Copy state")
   const moveButton = useRef<HTMLButtonElement>(null)
-  const moving = story.moving
+  const moving = directed ? director.moving : story.moving
+  const updateRovers = directed ? director.setRovers : setRovers
+  const motionSpeed = directed ? defaultSpeed : speed
   const beat = !story.draft && !story.recording && !story.preview && !story.placement && story.beat
   const active = selected.status === "Moving"
   const target = selected.target
@@ -64,20 +74,39 @@ function App() {
     function tick(now: number) {
       const elapsed = Math.max(0, Math.min((now - last) / 1000, 0.05))
       last = now
-      setRovers(current => advance(current, elapsed, speed))
+      updateRovers(current => advance(current, elapsed, motionSpeed))
       frame = requestAnimationFrame(tick)
     }
     return () => cancelAnimationFrame(frame)
-  }, [moving, speed])
+  }, [moving, motionSpeed, updateRovers])
 
-  function stop() {
+  function stopRovers() {
     story.cancel()
     setRovers(stopAll)
+  }
+
+  const stop = directed ? director.stop : stopRovers
+
+  function changeMode(next: Mode) {
+    if (mode === next) return
+    if (directed) director.stop()
+    // A prepared Human-led turn remains valid on its separate mat until
+    // Rovers can change the poses it was planned against.
+    const active = story.busy || story.loading || story.naming || story.placement
+    if (next === "rovers" || (next === "directed" && active)) stopRovers()
+    setMode(next)
   }
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     const editing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
     const space = event.code === "Space" && !editing
+    if (directed) {
+      if (event.key === "Escape" || (space && (moving || director.loading || director.turn?.gesture))) {
+        event.preventDefault()
+        stop()
+      }
+      return
+    }
     const active = story.busy || story.loading
     if ((space && active) || (event.key === "Escape" && (active || story.ready || story.naming))) {
       event.preventDefault()
@@ -124,6 +153,7 @@ function App() {
   }
 
   function reset() {
+    if (directed) return director.reset()
     story.resetStage()
     setRovers(resizeRovers([], rovers.length))
     select(1)
@@ -149,7 +179,7 @@ function App() {
             Casting Cubes <span>Simulator</span>
           </div>
           <div className="actions">
-            <ServerStatus rovers={rovers} />
+            <ServerStatus rovers={directed ? director.rovers : rovers} />
             <button className="reset" onClick={reset}><RotateCcw />Reset</button>
             <button className="stop" onClick={stop} aria-keyshortcuts="Space Escape">
               <Square fill="currentColor" />Stop all <kbd>Esc</kbd>
@@ -161,22 +191,24 @@ function App() {
         <section>
           <div className="toolbar">
             <h1>Playmat <span>{mat.width} × {mat.height} dots</span></h1>
-            <label className="robot-count">
+            {directed ? <span className="robot-count">{director.rovers.length} cubes</span> : <label className="robot-count">
               Robots
               <select value={rovers.length} disabled={story.busy}
                 onChange={event => changeCount(Number(event.target.value))}>
                 {Array.from({ length: maxRobots - minRobots + 1 }, (_, i) =>
                   <option key={i} value={i + minRobots}>{i + minRobots}</option>)}
               </select>
-            </label>
+            </label>}
             <button className="tool" onClick={() => setShowGrid(!showGrid)} aria-pressed={showGrid}>
               <Grid2x2 />Grid <span className="switch" />
             </button>
           </div>
-          <Playmat key={showStory ? "story" : "rovers"} rovers={rovers} selected={selected} showGrid={showGrid} select={select}
-            teaching={showStory ? story : undefined} place={place} aim={aim} />
+          {directed ? <DirectedMat director={director} showGrid={showGrid} />
+            : <Playmat key={mode} rovers={rovers} selected={selected} showGrid={showGrid} select={select}
+              teaching={showStory ? story : undefined} place={place} aim={aim} />}
         </section>
-        {showStory && beat && (story.goal === undefined || story.playing || story.loading) ? (
+        {directed ? <DirectorCaption director={director} />
+          : showStory && beat && (story.goal === undefined || story.playing || story.loading) ? (
           <div className="caption" role="status">
             <ActionLabel beat={beat} story={story} />
             <span>{beat.narration}</span>
@@ -203,19 +235,21 @@ function App() {
         <section className="inspector">
           <div className="toolbar">
             <div className="tabs">
-              <button aria-pressed={showStory} onClick={() => setShowStory(true)}><BookOpen />Human-led</button>
-              <button aria-pressed={!showStory} onClick={() => { if (showStory) stop(); setShowStory(false) }}><Bot />Rovers</button>
+              <button aria-pressed={showStory} onClick={() => changeMode("story")}><BookOpen />Human-led</button>
+              <button aria-pressed={directed} onClick={() => changeMode("directed")}><Sparkles />LLM-led</button>
+              <button aria-pressed={mode === "rovers"} onClick={() => changeMode("rovers")}><Bot />Rovers</button>
             </div>
             {showStory ? (
               <button className="tool" disabled={!story.text && !story.draft && !story.recording && !story.zones.length}
                 onClick={() => { reset(); story.edit("") }}>
                 <Plus />New story
               </button>
-            ) : <button className="tool" onClick={copyState} aria-live="polite">
+            ) : !directed && <button className="tool" onClick={copyState} aria-live="polite">
               {copyLabel === "Copied" ? <Check /> : <Copy />}{copyLabel}
             </button>}
           </div>
-          {showStory ? <StoryPanel story={story} stop={stop} reset={reset} /> : <div className="panel">
+          {directed ? <DirectorPanel director={director} />
+            : showStory ? <StoryPanel story={story} stop={stop} reset={reset} /> : <div className="panel">
             <div className={rovers.length > 2 ? "rows compact" : "rows"}>
               {rovers.map(r => <RoverRow key={r.id} rover={r} selected={selection === r.id}
                 select={() => select(r.id)} />)}

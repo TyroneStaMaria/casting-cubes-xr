@@ -26,6 +26,7 @@ Run `pnpm dev` to start the simulator and backend together. Open the local URL p
 The browser controls movement. It sends the mat and rover state to the backend up to four times per second during motion and refreshes it every ten seconds while idle. Click **Connected** to inspect the latest snapshot. If the backend is unavailable, **Local only** appears and the controls keep working. The simulator retries every five seconds and sends the current state when it reconnects.
 
 - In **Human-led**, teach reusable movements and let the AI choose how to perform a story. You can teach and preview movements offline.
+- In **LLM-led**, follow the director’s cues to perform **The Three Little Pigs** with four cubes. Each move starts with your gesture.
 - Use **Robots** above the playmat to choose 2–6 robots while idle. Adding robots uses free spaces. Reducing the count removes the highest numbers first. The remaining robots stay in place, and the story and taught movements are preserved.
 - In **Rovers**, drag a rover to reposition it, or click the mat or enter X and Y to preview a destination. Press **Enter** or **Move** to start. The speed slider applies to every rover. **Copy state** copies the mat dimensions and all rover positions, headings, and statuses as JSON.
 - Press **Esc** or **Stop all** to cancel landmark placement or interrupt a recording, preview, AI request, or movement. **Space** also stops playback outside text and number inputs. **Reset** restores starting positions and the default speed, clears the story history, and keeps the robot count, opening, landmark layout and saved movements.
@@ -33,6 +34,17 @@ The browser controls movement. It sends the mat and rover state to the backend u
 The mat uses the Unity scene’s dot coordinates. Destinations range from X 120 to 380 and Y 164 to 336. Headings increase clockwise from 0° pointing right. Manual destinations use straight paths. The simulator checks the mat boundary and rover clearance throughout each move.
 
 Run `pnpm build:simulator` for a production build in `apps/simulator/dist/`. Run `pnpm typecheck` to check the workspace.
+
+### LLM-led storytelling
+
+Set the API key as described under [Human-led storytelling](#human-led-storytelling) and run `pnpm dev`. Choose **LLM-led → Start story**. Cubes 1–3 play the three pigs and cube 4 plays the wolf. This mode has its own mat and needs no taught movements.
+
+1. Read the direction. The highlighted outline is the destination. The dot suggests a clear spot inside it.
+2. **Lasso** the named cube with a left-drag loop. Select just that cube.
+3. For the **fist** gesture, right-drag to preview a move and release to send it. On a touchscreen, trace a loop, then drag with one finger. Use short drags to go around other cubes. A red preview means the move is blocked.
+4. When the cube stops with its center inside the outline, read the passage below the mat. The next direction loads automatically. **Esc** or **Stop all** stops a move or cancels a request. **Reset** starts this mode over without changing your Human-led setup.
+
+The 12 passages follow [Joseph Jacobs’s telling](https://www.gutenberg.org/files/7439/7439-h/7439-h.htm). The wolf eats the first two pigs. Leave their cubes parked at their houses. Hill Road stands for the trips to the turnip field, apple tree and fair. The coordinator consults the same environment, narrator and character agents as Human-led. They choose how to stage each passage from the available positions. Only the user moves the cubes.
 
 ### Human-led storytelling
 
@@ -86,6 +98,7 @@ The server listens on `127.0.0.1:3000` by default. Set the `HOST` and `PORT` env
 - [GET /simulator/state](http://127.0.0.1:3000/simulator/state) returns the latest snapshot or `null` before the first update. Restarting the server clears the snapshot.
 - `POST /story/movement-names` accepts `{ story, movement, avoid }` and returns three suggestions in `names`. The editor sends the opening, one movement with its current or default name, and up to 12 names to avoid. Only **Suggest with AI** and **More AI ideas** request names. Set `OPENAI_NAMING_MODEL` to change the naming model (default `gpt-6-luna`) independently of story playback.
 - `PUT /story/log` saves the current review as `{ filename, markdown }`. Filenames follow `story-YYYY-MM-DDTHH-MM-SS.sssZ.md` in UTC.
+- `POST /story/direct` takes four live poses in `rovers` and a JSON string in `session` (initially `{"history":[],"characters":[]}`). It returns the selected `rover`, landmark `goal`, suggested `spot`, direction, narration, cast, map and proposed session. After arrival, send that session with the four measured poses in `arrival` so the agents remember the actual witnesses. Keep that snapshot for retries. The endpoint uses the XR model setting and returns no routes.
 - `PUT /story/xr/setup` shares one opening, farm setting, landmark layout and up to 12 taught movements in memory. The browser leaves its presets out. `GET /story/xr/setup` reads that setup or returns `null`. Restarting the server clears it.
 - `POST /story/xr/prepare` takes the setup with at least one movement, one or more present cubes (`id`, `x`, `y`, `heading`), selected performers, target and last completed session. Each `id` is the fixed cube number. The returned `cast` uses index `id - 1`, with empty slots for unassigned custom roles. XR normally uses one model request per turn, with a separate private character decision on farm turn 3. The model sees up to eight samples per drawing. The planner uses the complete movements and returns synchronized routes with the proposed narration, cast and landmarks. Unity accepts the returned session only after the whole group arrives.
 - `POST /story/next` accepts `{ story, history, state, library, choices }`. The optional `beatNumber` runs from 1 to 12. Send active character memories in `characters`, the selected performers and target in `guidance`, and placed landmarks in `zones` with each marker’s `id`, `x`, `y` and current `occupants`. Each choice is an array of performers, lead first. Use the same group size for all choices. Each entry has a `rover` ID, one to three `primitives`, an `end` pose and optional `origin`, `departure`, `visit`, `proximity` and `witnesses` fields.
