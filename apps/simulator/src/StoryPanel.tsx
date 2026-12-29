@@ -97,7 +97,7 @@ function MovementEditor({ story }: { story: Story }) {
         {story.error && <p className="story-error" role="alert">{story.error}</p>}
         <div className="edit-actions">
           <button className="reset" disabled={busy || !valid} onClick={() => story.tryMove(movement)}><Play />Preview</button>
-          <button className="move" disabled={busy || !valid} onClick={() => story.save({ ...movement, name })}>
+          <button className="move" disabled={busy || !valid} onClick={() => story.save(movement.name === name ? movement : { ...movement, name })}>
             {original ? "Save changes" : "Save movement"}
           </button>
         </div>

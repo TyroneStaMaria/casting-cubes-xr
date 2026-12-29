@@ -6,7 +6,7 @@ namespace toio.Playground
     // Driven by the performer's controls, after the manager updates the navigators.
     internal sealed class StoryPlayback
     {
-        const float SamplesPerSecond = StoryPreviewRoute.SamplesPerSecond;
+        internal const int SamplesPerSecond = 80;
         const float Clearance = 33; // Same turning circles as the story planner.
         readonly ToioManager manager;
         readonly Dictionary<Cube, (ToioActor actor, StoryPose[] path)> parts = new();
@@ -22,18 +22,14 @@ namespace toio.Playground
 
         public bool BeginPreview(int actorIndex, StoryMovement movement, out string error)
         {
-            Stop();
-            if (!manager || !manager.board || manager.Manager == null || manager.IsConnecting)
-                return Abort("Connect the cubes first.", out error);
-            if (manager.actors == null || actorIndex < 0 || actorIndex >= manager.actors.Length)
+            if (!manager || actorIndex < 0 || actorIndex >= manager.actors.Length)
                 return Abort("Select a valid cube first.", out error);
             var actor = manager.actors[actorIndex];
-            if (!actor || !actor.CanMove || actor.Cube.isCollisionDetected)
+            if (!actor || !actor.IsTracked)
                 return Abort($"Check cube {actorIndex + 1} on the mat.", out error);
-            if (!StoryPreviewRoute.TryBuild(actorIndex + 1, actor.MatPosition.x, actor.MatPosition.y,
-                    actor.Heading, movement, out var track, out error))
-                return false;
-            return Begin(new[] { track }, out error);
+            var path = StoryPreviewRoute.Build(actor.MatPosition, actor.Heading, movement);
+            if (path == null) return Abort("The movement is invalid or too long to preview.", out error);
+            return Begin(new[] { new StoryTrack { rover = actorIndex + 1, path = path } }, out error);
         }
 
         public bool Begin(StoryTrack[] tracks, out string error)

@@ -42,7 +42,7 @@ namespace toio.Playground
         public List<StoryZone> zones;
 
         public bool HasMovement(string name) =>
-            library.Exists(m => string.Equals(m.name, name, StringComparison.OrdinalIgnoreCase));
+            library.Exists(m => string.Equals(m.name.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase));
 
         public static StorySetup Farm() => new()
         {

@@ -207,7 +207,8 @@ namespace toio.Playground
                             int before = Setup.library.Count;
                             int shared = setup.library.Count;
                             Reset(setup);
-                            Message = $"Loaded the opening and map. Added {Setup.library.Count - before} of {shared} shared movements.";
+                            Message = shared == 0 ? "Loaded the opening and map. Kept your movements."
+                                : $"Loaded the opening and map. Added {Setup.library.Count - before} of {shared} shared movements.";
                         }
                     }
                 }

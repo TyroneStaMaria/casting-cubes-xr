@@ -21,6 +21,7 @@ namespace toio.Playground
         readonly string[] places = { "Barn", "Gate", "Haystack", "Pond" };
         readonly string[] blank = { "Place 1", "Place 2", "Place 3", "Place 4" };
         Page page;
+        (StoryMovement movement, Vector2 position, float heading) guide;
         int actorIndex, movementIndex, placeIndex, nameIndex, textPage;
         bool placing, readAhead;
         public bool Open { get; private set; }
@@ -69,6 +70,7 @@ namespace toio.Playground
             if (!keepDraft) teaching.Clear();
             readAhead = placing = false;
             textPage = 0;
+            guide = default;
             ink.StoryPath(null, Mint);
         }
 
@@ -86,6 +88,21 @@ namespace toio.Playground
                 if (story.Ready == null) { readAhead = false; textPage = 0; }
                 rebuild();
             }
+            // Reposition the guide if the user moves the cube by hand. During a
+            // preview it stays on the original route as the cube travels along it.
+            if (story.Previewing != null) return;
+            var movement = page == Page.Library ? Library[movementIndex] : teaching.Draft;
+            if (movement == null) return;
+            if (!Teacher || !Teacher.IsTracked)
+            {
+                if (guide.movement != null) ink.StoryPath(null, Mint);
+                guide = default;
+                return;
+            }
+            var pose = (movement, Teacher.MatPosition, Teacher.Heading);
+            if (guide == pose) return;
+            guide = pose;
+            ink.StoryPath(StoryTeaching.Trace(Teacher, movement), Mint);
         }
 
         public string Hint()
@@ -95,10 +112,16 @@ namespace toio.Playground
             if (page == Page.Guide) return placing
                 ? ToioMRSetup.OnHeadset ? "Pinch just above the mat to place the outline." : "Click the mat to place the outline."
                 : "Choose performers or leave on Auto. A target applies to the next turn only.";
-            if (story.Previewing != null) return "Keep the mat clear. Stop preview leaves the cube where it stops.";
+            if (story.Previewing != null) return "Keep the mat clear. The cube stays at its new position.";
             if (page is Page.Library or Page.Teach)
             {
                 if (!Teacher || !Teacher.IsTracked) return $"Place cube {actorIndex + 1} on the mat.";
+                if (teaching.Turning)
+                {
+                    int degrees = teaching.Degrees;
+                    string turn = degrees == 0 ? "Turn a little farther" : $"{Math.Abs(degrees)}° {(degrees < 0 ? "left" : "right")}";
+                    return turn + (ToioMRSetup.OnHeadset ? ". Open your hand to finish." : ". Release to finish.");
+                }
                 if (page == Page.Teach && teaching.Draft == null) return "The cube stays still while you teach. Save a move to use it in the story.";
                 return $"Preview moves cube {actorIndex + 1} from its current position. Clear its path first.";
             }
@@ -183,15 +206,9 @@ namespace toio.Playground
             rebuild();
         }
 
-        void GuideMovement(StoryMovement movement)
-        {
-            ink.StoryPath(Teacher && Teacher.IsTracked ? StoryTeaching.Trace(Teacher, movement) : null, Mint);
-        }
-
         void Preview(StoryMovement movement)
         {
             story.Preview(actorIndex, movement);
-            if (story.Previewing != null) GuideMovement(movement);
             rebuild();
         }
 
@@ -200,7 +217,6 @@ namespace toio.Playground
             movementIndex = Mathf.Clamp(movementIndex, 0, Library.Count - 1);
             var movement = Library[movementIndex];
             bool full = Library.Count == StorySetup.MaxMovements;
-            GuideMovement(movement);
             panel.Section($"MOVEMENTS    {Library.Count} / {StorySetup.MaxMovements}");
             panel.Note(movement.name + "\n" + movement.Description);
             void Select(int step)
@@ -214,8 +230,14 @@ namespace toio.Playground
             panel.Row(($"Cube {actorIndex + 1}", ChangeActor, default), ("Preview", () => Preview(movement), default));
             panel.Row((full ? "Library full" : "Teach another", full ? null : () => Show(Page.Teach), default),
                 ("Remove", () => { Library.RemoveAt(movementIndex); Show(Page.Library); }, default));
-            panel.Row(("Back to cubes", BackToCubes, default),
-                (story.Last == null ? "Start story" : "Resume story", () => Show(Page.Performance), Mint));
+            if (manager.actors.Length is >= 2 and <= 6)
+                panel.Row(("Back to cubes", BackToCubes, default),
+                    (story.Last == null ? "Start story" : "Resume story", () => Show(Page.Performance), Mint));
+            else
+            {
+                panel.Note("Stories need two to six cube roles. You can teach and preview with one.");
+                panel.Row(("Back to cubes", BackToCubes, default));
+            }
         }
 
         string MovementName(StoryMovement draft)
@@ -233,12 +255,11 @@ namespace toio.Playground
         {
             var draft = teaching.Draft;
             panel.Section("TEACH A MOVEMENT");
-            panel.Note(ToioMRSetup.OnHeadset ? "Pinch to draw a path. To turn, curl your fingers into a loose claw and twist like a dial."
+            panel.Note(ToioMRSetup.OnHeadset ? "Pinch to draw. To turn, face your palm down, spread and curl your fingers, then twist like a dial."
                 : "Left-drag to draw a path. Right-drag an arc around the cube to rotate.");
             panel.Row(($"Cube {actorIndex + 1}", ChangeActor, default), ("Clear", () => Show(Page.Teach), default));
             if (draft != null)
             {
-                GuideMovement(draft);
                 draft.name = MovementName(draft);
                 panel.Note(draft.name + "\n" + draft.Description);
                 panel.Row(("Another name", () => { nameIndex++; rebuild(); }, default),
