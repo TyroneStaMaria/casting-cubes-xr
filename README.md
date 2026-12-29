@@ -105,7 +105,7 @@ All `Assets/`, `Builds/`, and `Library/` paths below are relative to `apps/xr/`.
 
 ## Unity desktop simulation
 
-1. Open `Assets/ToioPlayground/Playground.unity` and press **Play**. Leave **Connect Type** on **Auto** in **Toio Manager**. Wait for **2 connected**. OpenXR can report an unavailable headset while the simulator runs.
+1. Open `Assets/ToioPlayground/Playground.unity` and press **Play**. Leave **Connect Type** on **Auto** in **Toio Manager**. Wait for **4 connected**. OpenXR can report an unavailable headset while the simulator runs.
 2. Hold the left mouse button and loop around one or more cubes. Release to select them. Hold the right button and drag to preview the move, then release to send it. Press **Space** or choose **Stop all** to stop.
 3. Open **Tools > toio > Live Inspector** to see connections and positions.
 
@@ -113,7 +113,7 @@ All `Assets/`, `Builds/`, and `Library/` paths below are relative to `apps/xr/`.
 
 1. Set the API key on the computer as described under [Human-led storytelling](#human-led-storytelling). From the repository root, run `pnpm start:server` for the built-in farm story or `pnpm dev` to use the browser as well. Both start the same backend at `http://127.0.0.1:3000` by default.
 2. Desktop Play Mode uses that address directly. On Quest, use [Build Fast APK](#quest-build-and-first-run), connect the headset by USB, allow USB debugging and run `adb reverse tcp:3000 tcp:3000` on the server computer. Keep the cable connected. Plain HTTP is enabled only for development builds. For a release build, set **Story Server** on the **Toio Playground** component to a reachable HTTPS base URL before building. Unity appends `/story/xr/`.
-3. On Quest, align the simple mat and choose **Use this board**. Desktop Play Mode starts aligned. In the supplied scene, wait for **2 connected** and keep both cubes inside the playable area, at least 33 dots apart. In settings (the **sliders** icon), choose **Human-led** under **Story & session**. [Teach and save a movement](#teach-on-the-mat), then choose **Teach another** or **Start story**. The farm opening and Gate appear when you enter the story.
+3. On Quest, align the simple mat and choose **Use this board**. Desktop Play Mode starts aligned. In the supplied scene, wait for **4 connected** and keep all four cubes inside the playable area, at least 33 dots apart. In settings (the **sliders** icon), choose **Human-led** under **Story & session**. [Teach and save a movement](#teach-on-the-mat), then choose **Teach another** or **Start story**. The farm opening and Gate appear when you enter the story.
 4. For a custom story, write the opening in the browser, place landmarks and choose **Share with XR**. In Unity, choose **Setup → Load browser**, wait for the loaded message, then choose **Back**. This starts a fresh story with the shared opening and layout. It keeps your XR movements and adds browser demonstrations with new names until the library is full. Browser presets stay in the browser. **Farm fable** restores the farm and keeps your movements.
 5. Leave **Auto** selected or open **Cast & map** to guide the next turn. Pick performers by number. To add a landmark, choose it with the arrows, select **Place** and pinch above the mat, or click in desktop Play Mode. **Target** guides the next turn toward a placed landmark. Choose **Done**.
 6. Choose **Prepare** to read the first cue. Press **Next** when you want the performers to light up and move. Read aloud at your own pace. Once everyone arrives, the current line stays visible and the performers stay lit while the next cue loads. Use **Read next** to look ahead and **Current line** to return. Only **Next** starts the next movement. After turn 12 the lights go out.
@@ -130,14 +130,21 @@ Use **Another name** to cycle through suggestions and **Save** to keep a movemen
 ## Quest build and first run
 
 1. Install Android Build Support with its SDK, NDK and OpenJDK. In **File > Build Profiles**, switch to **Android**. With Playground open, choose **Tools > toio > Quest > Build Fast APK** for headset testing. Install `Builds/ToioPlayground-Dev.apk` on the headset.
-2. Once installed on a headset, **Auto** uses Bluetooth. Place two powered cubes on the simple Position ID playmat. Allow Nearby devices and press each cube’s button in the order you want to assign the rover roles.
+2. On the headset, **Auto** uses Bluetooth. Power on the cubes, place them on the simple Position ID playmat and allow **Nearby devices** when prompted. The app connects and assigns the four rovers automatically by [Bluetooth name](https://toio.github.io/toio-spec/en/docs/ble_communication_overview/). No button press is needed.
 3. Quest uses tracked hands only. Tap a button with your index fingertip or point and pinch to choose **Move mat**, **Touch two corners**, or **Scan board QR**. For corners, touch the top left and then the top right with your index fingertip, pinching at each. QR scanning requests spatial data access. Check the outline, optionally **Save** the alignment on this headset, then choose **Use this board**.
 
-### If the Quest says “No cubes connected”
+| Rover | Cube ID (case-sensitive) |
+| --- | --- |
+| 1 | `i3J` |
+| 2 | `46r` |
+| 3 | `t8j` |
+| 4 | `e0L` |
+
+### If a rover stays offline
 
 1. Turn each cube off and back on with the bottom power button. Look for a flashing blue light. [Yellow and green flashing](https://toio.github.io/toio-spec/en/docs/how_to_use_cube/) means the cube is in standalone PlayGround mode and cannot accept Bluetooth connections.
-2. The app scans once at startup. If you powered the cubes on later, finish mat alignment, choose **Use this board**, then **Connect** under **Cubes**. This starts a fresh scan and clears any previous assignments.
-3. Wait for **Press a cube button to claim the next role**. Press each cube’s top button once, or choose **Claim next** for each cube. **0 assigned** means at least one cube has already connected.
+2. Check the IDs under **Looking for** against the cubes’ Bluetooth names. The app retries missing cubes automatically and keeps the other rover numbers fixed. It skips unknown IDs and leaves a role offline if two devices advertise its ID.
+3. If Bluetooth permission was denied, allow **Nearby devices** in Quest settings. After **Use this board**, choose **Connect** under **Cubes** to restart the connection session.
 
 For a Bluetooth diagnostic, run `adb logcat -s BlePlugin` during a retry. **Scan complete. Unique devices** counts distinct devices matching the toio service before the app tries to connect. A positive count confirms discovery only.
 

@@ -119,7 +119,7 @@ namespace toio.Playground
             else
             {
                 panel.Section("01     CUBES");
-                panel.Row(("Connect", Connect, default), ("Claim next", manager.ClaimNext, default));
+                panel.Row(("Connect", Connect, default));
                 panel.Row(("Select all", () => gesture.Select(_ => true), default), ("Deselect", gesture.Deselect, default));
                 panel.Row(("Slower", () => ChangeSpeed(-ToioManager.SpeedStep), default),
                     ($"Speed {manager.DriveSpeed}", null, Mint),

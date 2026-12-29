@@ -61,7 +61,7 @@ namespace toio.Playground
 
         void OnDestroy() => Unbind();
 
-        internal void Bind(CubeNavigator navigator)
+        internal void Bind(CubeNavigator navigator, bool freshPose = true)
         {
             Navigator = navigator;
             Cube.idCallback.AddListener(Listener, OnPosition);
@@ -70,8 +70,8 @@ namespace toio.Playground
             Cube.buttonCallback.AddListener(Listener, OnButton);
             Cube.collisionCallback.AddListener(Listener, OnCollisionDetected);
             ReadInitialBattery(navigator);
-            // A stationary cube can report its position before the user assigns its role.
-            HasPosition = Cube.isGrounded && manager.board.Rect.Contains(new Vector2Int(Cube.x, Cube.y));
+            // A stationary cube can report its position before binding.
+            HasPosition = freshPose && Cube.isGrounded && manager.board.Rect.Contains(new Vector2Int(Cube.x, Cube.y));
             if (!replaying) ApplyPose(Cube.pos, Cube.angle, HasPosition, Cube.isPressed);
             Cube.TurnLedOff();
             onConnected.Invoke();

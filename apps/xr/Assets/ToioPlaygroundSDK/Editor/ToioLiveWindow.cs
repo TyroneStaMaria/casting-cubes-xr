@@ -59,7 +59,6 @@ namespace toio.Playground.Editor
                     using (new EditorGUI.DisabledScope(manager.IsConnecting))
                         if (GUILayout.Button("Connect")) manager.Connect();
                     if (GUILayout.Button("Disconnect")) manager.Disconnect();
-                    if (GUILayout.Button("Claim next")) manager.ClaimNext();
                 }
                 EditorGUILayout.LabelField(manager.Status ?? "");
                 if (GUILayout.Button("Stop all")) manager.StopAll();

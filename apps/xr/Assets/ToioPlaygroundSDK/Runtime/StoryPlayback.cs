@@ -95,7 +95,7 @@ namespace toio.Playground
             return true;
         }
 
-        // Check each synchronized segment, including stationary and unclaimed peers.
+        // Check each synchronized segment, including stationary peers.
         // During playback check actual positions through the SDK's predicted stop.
         bool Clear(ToioActor actor, Vector2 from, Vector2 to, int sample = -1)
         {

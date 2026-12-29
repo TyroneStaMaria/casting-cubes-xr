@@ -16,9 +16,8 @@ namespace toio.Playground.Editor
         Mat.MatType mat = Mat.MatType.simple_playmat;
         Mat.DeveloperMatType index;
         RectInt custom = new(98, 142, 304, 216);
-        int count = 2;
+        int count = ToioManager.DefaultCubeCount;
         ConnectType connection = ConnectType.Auto;
-        bool bind = true;
         GameObject model;
 
         [MenuItem("Tools/toio/Setup", priority = 1)]
@@ -28,13 +27,12 @@ namespace toio.Playground.Editor
         {
             GUILayout.Space(10);
             EditorGUILayout.LabelField("Tabletop playground", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("Auto uses simulated cubes in Play Mode and real Bluetooth cubes in the standalone Quest build.", MessageType.Info);
+            EditorGUILayout.HelpBox($"Auto simulates cubes in Play Mode. On Quest, it connects up to {ToioManager.DefaultCubeCount} real cubes by Bluetooth ID.", MessageType.Info);
             mat = (Mat.MatType)EditorGUILayout.EnumPopup("Position ID mat", mat);
             if (mat == Mat.MatType.developer) index = (Mat.DeveloperMatType)EditorGUILayout.EnumPopup("Sheet", index);
             if (mat == Mat.MatType.custom) custom = EditorGUILayout.RectIntField("Dot bounds", custom);
             count = EditorGUILayout.IntSlider("Cube roles", count, 1, 6);
             connection = (ConnectType)EditorGUILayout.EnumPopup("Connection", connection);
-            bind = EditorGUILayout.Toggle("Claim by button", bind);
             model = (GameObject)EditorGUILayout.ObjectField("Visual prefab", model, typeof(GameObject), false);
             EditorGUILayout.HelpBox("Optional meter-scale model facing +Z. Leave blank to keep the cube unobstructed.", MessageType.None);
             using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
@@ -44,7 +42,7 @@ namespace toio.Playground.Editor
                     (!File.Exists(ScenePath) || EditorUtility.DisplayDialog("Replace playground?",
                         "This regenerates the sample scene, block prefab and sample materials in " + Folder + ".",
                         "Regenerate", "Cancel")))
-                    CreateScene(mat, index, custom, count, connection, bind, model);
+                    CreateScene(mat, index, custom, count, connection, model);
                 if (File.Exists(ScenePath) && GUILayout.Button("Open playground") &&
                     EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
                     EditorSceneManager.OpenScene(ScenePath);
@@ -65,7 +63,7 @@ namespace toio.Playground.Editor
 
         // Also usable with -executeMethod in a new checkout.
         public static void CreateDefault() =>
-            CreateScene(Mat.MatType.simple_playmat, default, default, 2, ConnectType.Auto, true, null);
+            CreateScene(Mat.MatType.simple_playmat, default, default, ToioManager.DefaultCubeCount, ConnectType.Auto, null);
 
         static GameObject Child(string name, Transform parent = null)
         {
@@ -123,7 +121,7 @@ namespace toio.Playground.Editor
         }
 
         static void CreateScene(Mat.MatType type, Mat.DeveloperMatType index, RectInt custom,
-                                int count, ConnectType connection, bool bind, GameObject model)
+                                int count, ConnectType connection, GameObject model)
         {
             InstallSimulatorTags();
             if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", "ToioPlayground");
@@ -137,7 +135,6 @@ namespace toio.Playground.Editor
             manager.board = board;
             manager.actors = new ToioActor[count];
             manager.connectType = connection;
-            manager.bindByButton = bind;
 
             var stage = manager.simulationRoot = Child("Simulation", board.transform);
             var mat = Prefab(Sim + "Mat.prefab", stage.transform).GetComponent<Mat>();
@@ -177,11 +174,12 @@ namespace toio.Playground.Editor
             var ink = Surface("Ink", Color.white);
             var sky = Surface("Lagoon", new Color32(0, 183, 202, 255));
             var orange = Surface("Tangerine", new Color32(255, 132, 65, 255));
+            int columns = count == 4 ? 2 : Mathf.Min(3, count);
             for (int i = 0; i < count; i++)
             {
                 var accent = i % 2 == 0 ? sky : orange;
-                var position = new Vector3(((i % 3) - (Mathf.Min(3, count) - 1) / 2f) * .085f,
-                    .001f, -size.y * .22f + i / 3 * .074f);
+                var position = new Vector3((i % columns - (columns - 1) / 2f) * .085f,
+                    .001f, -size.y * .22f + i / columns * .074f);
                 var cube = Prefab(Sim + "Cube.prefab", stage.transform);
                 cube.name = "Sim Cube " + (i + 1);
                 cube.transform.localPosition = position;

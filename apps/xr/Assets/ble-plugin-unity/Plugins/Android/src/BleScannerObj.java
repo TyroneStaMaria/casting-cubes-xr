@@ -3,6 +3,7 @@ package com.toio.ble;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanFilter;
+import android.bluetooth.le.ScanRecord;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.Context;
@@ -23,6 +24,7 @@ public class BleScannerObj extends ScanCallback{
 
     private HashMap<String,BluetoothDevice> bleDevices = new HashMap<String,BluetoothDevice>();
     private HashMap<String,Integer> bleRssi = new HashMap<String,Integer>();
+    private final HashMap<String,String> advertisedNames = new HashMap<>();
 
     private HashMap<String,BluetoothDevice> pubBleDevices = new HashMap<String,BluetoothDevice>();
     private HashMap<String,Integer> pubBleRssi = new HashMap<String,Integer>();
@@ -65,7 +67,10 @@ public class BleScannerObj extends ScanCallback{
         }
         return pubAddresses.get(idx);
     }
-    public String getDeviceNameByAddr(String addr){
+    public synchronized String getDeviceNameByAddr(String addr){
+        // The toio ID is in the advertisement. Android's cached name can be missing.
+        String name = advertisedNames.get(addr);
+        if (name != null) return name;
         BluetoothDevice d = pubBleDevices.get(addr);
         if(d == null){return null;}
         return d.getName();
@@ -96,6 +101,7 @@ public class BleScannerObj extends ScanCallback{
         synchronized (this) {
             this.bleDevices.clear();
             this.bleRssi.clear();
+            this.advertisedNames.clear();
         }
 
         ScanSettings.Builder scanBuilder = new ScanSettings.Builder();
@@ -124,16 +130,19 @@ public class BleScannerObj extends ScanCallback{
         this.isScanning = false;
     }
 
+    private synchronized void remember(ScanResult result) {
+        BluetoothDevice device = result.getDevice();
+        String addr = device.getAddress();
+        ScanRecord record = result.getScanRecord();
+        if (record != null && record.getDeviceName() != null)
+            advertisedNames.put(addr, record.getDeviceName());
+        bleDevices.put(addr, device);
+        bleRssi.put(addr, result.getRssi());
+    }
+
     public void onScanResult(int callbackType, ScanResult result) {
         super.onScanResult(callbackType,result);
-        BluetoothDevice bluetoothDevice = result.getDevice();
-        // result.getRssi();
-
-        String addr =  bluetoothDevice.getAddress();
-        synchronized (this) {
-            this.bleDevices.put(addr, bluetoothDevice);
-            this.bleRssi.put(addr, result.getRssi());
-        }
+        remember(result);
     }
 
     @Override
@@ -142,14 +151,7 @@ public class BleScannerObj extends ScanCallback{
         if(results == null){
             return;
         }
-        synchronized (this) {
-            for (ScanResult result : results) {
-                BluetoothDevice bluetoothDevice = result.getDevice();
-                String addr = bluetoothDevice.getAddress();
-                this.bleDevices.put(addr, bluetoothDevice);
-                this.bleRssi.put(addr, result.getRssi());
-            }
-        }
+        for (ScanResult result : results) remember(result);
     }
 
     @Override

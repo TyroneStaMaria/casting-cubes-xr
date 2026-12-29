@@ -15,6 +15,9 @@ namespace toio.Playground
         public const int MaxSpeed = 115;
         public const int SpeedStep = 10;
         const string DriveSpeedKey = "toio.playground.driveSpeed";
+        // Case-sensitive Bluetooth IDs in rover order, starting with Rover 1.
+        static readonly string[] CubeIds = { "i3J", "46r", "t8j", "e0L" };
+        public static int DefaultCubeCount => CubeIds.Length;
         int driveSpeed = MaxSpeed;
 
         /// <summary>Shared navigation speed in toio motor units, capped per cube on each tick.</summary>
@@ -34,7 +37,6 @@ namespace toio.Playground
         public ToioBoard board;
         public ToioActor[] actors = Array.Empty<ToioActor>();
         public ConnectType connectType = ConnectType.Auto;
-        public bool bindByButton = true;
         public bool connectOnStart = true;
         public GameObject simulationRoot;
 
@@ -42,9 +44,9 @@ namespace toio.Playground
         public bool IsConnecting { get; private set; }
         public string Status { get; private set; } = "Disconnected";
 
-        readonly List<CubeNavigator> unclaimed = new List<CubeNavigator>();
         readonly List<ToioObstacle> obstacles = new List<ToioObstacle>();
-        bool reconnect;
+        bool scanning, reconnect;
+        float nextScan;
         RectInt lastRect;
         int lastMargin;
         Matrix4x4 lastBoardMatrix;
@@ -81,31 +83,32 @@ namespace toio.Playground
         public void Connect()
         {
             if (!isActiveAndEnabled) return;
-            if (IsConnecting)
+            if (scanning)
             {
                 if (Manager == null) reconnect = true;
                 return;
             }
 
             Disconnect();
-            int count = Array.FindAll(actors, actor => actor != null).Length;
-            if (!board || count == 0)
+            if (!board || !Array.Exists(actors, actor => actor != null))
             {
                 Status = "Assign a board and at least one actor";
                 return;
             }
             SetSimulationActive();
-            Manager = new CubeManager(Mode);
-            ConnectAsync(Manager, count).Forget();
+            Manager = Mode == ConnectType.Real ? new PhysicalCubes() : new CubeManager(Mode);
+            ConnectAsync(Manager).Forget();
         }
 
-        async UniTask ConnectAsync(CubeManager session, int count)
+        async UniTask ConnectAsync(CubeManager session, bool retry = false)
         {
-            IsConnecting = true;
+            scanning = true;
+            // Background discovery must not suspend controls for already connected cubes.
+            IsConnecting = !retry;
             try
             {
 #if UNITY_ANDROID && !UNITY_EDITOR
-                if (Mode == ConnectType.Real)
+                if (!retry && session is PhysicalCubes)
                 {
                     Status = "Waiting for Bluetooth permission";
                     bool granted = await RequestPermissions();
@@ -118,25 +121,15 @@ namespace toio.Playground
                     }
                 }
 #endif
-                Status = "Scanning for cubes";
-                await session.MultiConnect(count);
-                if (Manager != session) return;
-                RefreshObstacles();
-                foreach (var navigator in session.navigators)
-                {
-                    if (!navigator.cube.isConnected) continue;
-                    unclaimed.Add(navigator);
-                    if (Mode == ConnectType.Real && bindByButton)
-                        navigator.cube.buttonCallback.AddListener(nameof(ToioManager), OnClaimButton);
-                    else ClaimNext();
-                    if (Manager != session) return;
-                }
+                if (!retry) Status = "Scanning for cubes";
+                if (session is PhysicalCubes physical) await physical.ConnectMissing(this);
+                else await ConnectSimulators(session);
                 UpdateStatus();
             }
             catch (Exception error)
             {
                 if (Manager != session) return;
-                Disconnect();
+                if (!retry) Disconnect();
                 Status = "Connection failed. " + error.Message;
                 Debug.LogException(error, this);
             }
@@ -148,7 +141,8 @@ namespace toio.Playground
                     session.DisconnectAll();
                     CubeNavigator.ClearGNavigators();
                 }
-                IsConnecting = false;
+                nextScan = Time.unscaledTime + 5;
+                scanning = IsConnecting = false;
                 if (reconnect && this && isActiveAndEnabled) Connect();
             }
         }
@@ -178,34 +172,96 @@ namespace toio.Playground
         }
 #endif
 
-        void OnClaimButton(Cube cube)
+        async UniTask ConnectSimulators(CubeManager session)
         {
-            if (cube.isPressed) Claim(unclaimed.Find(n => n.cube == cube));
+            await session.MultiConnect(Array.FindAll(actors, actor => actor != null).Length);
+            if (Manager != session) return;
+            RefreshObstacles();
+            // The SDK sorts simulated cubes by position. Keep Sim Cube 1 with Rover 1.
+            var simulators = session.connectedNavigators;
+            simulators.Sort((a, b) => string.CompareOrdinal(a.cube.localName, b.cube.localName));
+            foreach (var navigator in simulators)
+            {
+                var actor = Array.Find(actors, a => a && a.Cube == null);
+                if (actor) actor.Bind(navigator);
+                if (Manager != session) return;
+            }
         }
 
-        public void ClaimNext() => Claim(unclaimed.Find(n => n.cube.isConnected));
-
-        void Claim(CubeNavigator navigator)
+        static BLEPeripheralInterface FindDevice(IEnumerable<BLEPeripheralInterface> devices, string id)
         {
-            if (navigator == null) return;
-            var slot = Array.Find(actors, actor => actor && actor.Cube == null);
-            if (!slot) return;
-            unclaimed.Remove(navigator);
-            navigator.cube.buttonCallback.RemoveListener(nameof(ToioManager));
-            slot.manager = this;
-            slot.Bind(navigator);
-            UpdateStatus();
+            // The SDK's Cube.id is a Bluetooth address. Match the advertised name,
+            // including the complete names used by older and newer firmware.
+            BLEPeripheralInterface match = null;
+            foreach (var device in devices)
+            {
+                string name = device.device_name;
+                if (name != id && name != $"toio-{id}" && name != $"toio-{id} (toio Core Cube)" &&
+                    name != $"toio Core Cube-{id}") continue;
+                if (match != null) return null; // Two devices with the same ID are ambiguous.
+                match = device;
+            }
+            return match;
+        }
+
+        sealed class PhysicalCubes : CubeManager
+        {
+            public PhysicalCubes() : base(ConnectType.Real) { }
+
+            public async UniTask ConnectMissing(ToioManager manager)
+            {
+                // MultiConnect limits the scan by signal strength before we can filter by ID.
+                var devices = new Dictionary<string, BLEPeripheralInterface>();
+                await scanner.StartScan(found =>
+                {
+                    foreach (var device in found)
+                        if (!device.isConnected) devices[device.device_address] = device;
+                }, waitSeconds: 2);
+
+                for (int i = 0; i < manager.actors.Length && i < CubeIds.Length; i++)
+                {
+                    if (manager.Manager != this) return;
+                    var actor = manager.actors[i];
+                    if (!actor || actor.Cube != null) continue;
+                    var device = FindDevice(devices.Values, CubeIds[i]);
+                    if (device == null) continue;
+
+                    bool freshPose = true;
+                    if (cubeTable.TryGetValue(device.device_address, out var cube))
+                    {
+                        // The SDK keeps the previous grounded flag and pose across reconnects.
+                        freshPose = false;
+                        cube.idCallback.AddListener(nameof(PhysicalCubes), _ => freshPose = true);
+                        try { await ReConnect(cube); }
+                        finally { cube.idCallback.RemoveListener(nameof(PhysicalCubes)); }
+                    }
+                    else
+                    {
+                        cube = await connecter.Connect(device);
+                        AddCube(cube);
+                    }
+                    if (manager.Manager != this) return;
+                    if (cube == null || !cube.isConnected) continue;
+                    manager.RefreshObstacles();
+                    actor.Bind(navigators.Find(nav => nav.cube == cube), freshPose);
+                    manager.UpdateStatus();
+                }
+            }
         }
 
         void UpdateStatus()
         {
             if (Manager == null) return;
             int bound = 0;
-            foreach (var actor in actors)
-                if (actor && actor.IsConnected) bound++;
-            Status = unclaimed.Count > 0
-                ? $"{bound} assigned. Press a cube button to claim the next role"
-                : bound > 0 ? $"{bound} connected" : "No cubes connected";
+            string missing = "";
+            for (int i = 0; i < actors.Length; i++)
+            {
+                if (!actors[i]) continue;
+                if (actors[i].IsConnected) bound++;
+                else if (Manager is PhysicalCubes && i < CubeIds.Length) missing += " " + CubeIds[i];
+            }
+            Status = bound > 0 ? $"{bound} connected" : "No cubes connected";
+            if (missing.Length > 0) Status += "\nLooking for" + missing;
         }
 
         public void Disconnect()
@@ -214,9 +270,6 @@ namespace toio.Playground
             var session = Manager;
             Manager = null;
             Status = "Disconnected";
-            foreach (var nav in unclaimed)
-                nav.cube.buttonCallback.RemoveListener(nameof(ToioManager));
-            unclaimed.Clear();
             foreach (var actor in actors)
                 if (actor) actor.Unbind();
             if (session == null) return;
@@ -238,21 +291,19 @@ namespace toio.Playground
                 RefreshObstacles();
 
             var session = Manager;
-            if (session == null || IsConnecting) return;
-            for (int i = unclaimed.Count - 1; i >= 0; --i)
+            if (session == null) return;
+            bool missing = false;
+            for (int i = 0; i < actors.Length; i++)
             {
-                if (unclaimed[i].cube.isConnected) continue;
-                unclaimed[i].cube.buttonCallback.RemoveListener(nameof(ToioManager));
-                unclaimed.RemoveAt(i);
-                UpdateStatus();
-            }
-
-            foreach (var actor in actors)
-            {
-                if (!actor || actor.Cube == null || actor.IsConnected) continue;
+                var actor = actors[i];
+                if (!actor || actor.IsConnected) continue;
+                if (i < CubeIds.Length) missing = true;
+                if (actor.Cube == null) continue;
                 actor.Unbind();
                 UpdateStatus();
             }
+            if (missing && session is PhysicalCubes && !scanning && Time.unscaledTime >= nextScan)
+                ConnectAsync(session, retry: true).Forget();
 
             // Keep every live cube's state current, including stationary peers.
             foreach (var nav in session.navigators)
@@ -262,8 +313,6 @@ namespace toio.Playground
                 nav.ClearOther();
                 foreach (var peer in actors)
                     if (peer && peer.HasPosition && peer.IsConnected) nav.AddOther(peer.Navigator);
-                foreach (var peer in unclaimed)
-                    if (peer.cube.isGrounded) nav.AddOther(peer);
             }
             foreach (var actor in actors)
                 if (actor && session.IsControllable(actor.Cube)) actor.Movement.Tick();
