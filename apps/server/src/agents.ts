@@ -37,7 +37,7 @@ export function storyCalls(openai: OpenAI, model: string, parent: AbortSignal, t
         const response = await openai.responses.create({
           model, store: false, input: JSON.stringify(input),
           instructions: correction ? `${instructions}\n\nCorrect your previous reply. ${correction}` : instructions,
-          reasoning: model === "gpt-6.1-terra" ? { effort: "low" } : undefined,
+          reasoning: model === "gpt-6-luna" ? { effort: "none" } : model === "gpt-6.1-terra" ? { effort: "low" } : undefined,
           text: { format: { type: "json_schema", name, strict: true, schema: jsonSchema } },
         }, { signal })
         if (response.model) resolvedModel = response.model

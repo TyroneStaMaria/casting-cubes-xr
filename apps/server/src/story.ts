@@ -8,6 +8,7 @@ import OpenAI from "openai"
 import { assignments, compactMovement, consult, InvalidStoryReply, storyCalls, worldFor, type Delegation } from "./agents.ts"
 
 const model = process.env.OPENAI_MODEL || "gpt-6.1-terra"
+const xrModel = process.env.OPENAI_XR_MODEL || process.env.OPENAI_MODEL || "gpt-6-luna"
 const namingModel = process.env.OPENAI_NAMING_MODEL || "gpt-6-luna"
 const key = process.env.OPENAI_API_KEY?.trim()
 const client = key ? new OpenAI({ apiKey: key, maxRetries: 1, timeout: 25_000 }) : null
@@ -262,7 +263,7 @@ async function direct(openai: OpenAI, request: StoryRequest, signal: AbortSignal
   const active = request.state.rovers.map(r => r.id)
   const missing = active.filter(id => !roles[id - 1]).length
   const story = storySoFar(request)
-  const { call, report } = storyCalls(openai, model, signal, story.turn)
+  const { call, report } = storyCalls(openai, xr ? xrModel : model, signal, story.turn)
   const { plot, open } = story
   // Shared actions already list their witnesses. Avoid repeating each movement
   // for every observer in the coordinator's context.
