@@ -31,8 +31,13 @@ the replies leave a specific conflict unresolved may you instead delegate one
 final round of focused questions. Ask only the missing specialists or characters.
 Keep the cast and map fixed. Never reveal one character's reply to another.`
 
-const instructions = `Reconcile the independent proposals. They are suggestions, not completed events.
-Choose one complete turn and copy its action field exactly. Keep each rover in its role.
+const reconcileStyle = "Reconcile the independent proposals. They are suggestions, not completed events."
+
+const xrDirection = `Decide this turn directly. Weigh what the routes allow against the pacing
+cue and each character's own goals, beliefs and relationships. Honor any supplied
+character decision. Keep each change and perspective detail to a few words.`
+
+const instructions = `Choose one complete turn and copy its action field exactly. Keep each rover in its role.
 The audience sees the movements. Use their taught names as clues to intent. Never
 list steps, read out labels, explain your intent or mention robots. Vary actors
 and gestures where they fit.
@@ -249,7 +254,7 @@ function checkAssignments(plan: Delegation) {
   }
 }
 
-async function direct(openai: OpenAI, request: StoryRequest, signal: AbortSignal): Promise<StoryResult> {
+async function direct(openai: OpenAI, request: StoryRequest, signal: AbortSignal, xr: boolean): Promise<StoryResult> {
   const { farm } = request
   const roles = farm ? farmAnimals.map(a => a.name) : request.cast ?? []
   const landmarks = farm ? farmLandmarks : request.landmarks
@@ -260,25 +265,31 @@ async function direct(openai: OpenAI, request: StoryRequest, signal: AbortSignal
   const { call, report } = storyCalls(openai, model, signal, story.turn)
   const { plot, open } = story
   // Shared actions already list their witnesses. Avoid repeating each movement
-  // for every observer in both coordinator calls.
+  // for every observer in the coordinator's context.
   const characters = request.characters?.map(({ rover, outlook, relationships, memories }) => ({
     rover, outlook, relationships,
     dialogue: memories.flatMap(({ turn, actor, words }) => words ? [{ turn, actor, words }] : []),
   }))
-  const fields = assignments(active, !request.history.length)
-  const newRoles = Schema.Array(RoleName).check(Schema.isBetweenLength(missing, missing))
-  const placeLabel = Schema.String.check(Schema.isPattern(/^[^\s,.!?]+(?: [^\s,.!?]+)?$/), Schema.isMaxLength(16))
-  const placeNames = Schema.Array(placeLabel).check(Schema.isBetweenLength(4, 4))
-  const uses = Schema.Array(LandmarkName).check(Schema.isBetweenLength(4, 4))
-  const agenda = !landmarks ? Schema.Struct({ newRoles, landmarks: placeNames, purposes: uses, ...fields })
-    : missing ? Schema.Struct({ newRoles, ...fields }) : Schema.Struct(fields)
+  function withNames<S extends Schema.Struct.Fields>(fields: S) {
+    if (landmarks && !missing) return Schema.Struct(fields)
+    const newRoles = Schema.Array(RoleName).check(Schema.isBetweenLength(missing, missing))
+    if (landmarks) return Schema.Struct({ newRoles, ...fields })
+    const placeLabel = Schema.String.check(Schema.isPattern(/^[^\s,.!?]+(?: [^\s,.!?]+)?$/), Schema.isMaxLength(16))
+    const placeNames = Schema.Array(placeLabel).check(Schema.isBetweenLength(4, 4))
+    const uses = Schema.Array(LandmarkName).check(Schema.isBetweenLength(4, 4))
+    return Schema.Struct({ newRoles, landmarks: placeNames, purposes: uses, ...fields })
+  }
+  const naming = [missing && castStyle, !landmarks && mapStyle].filter(Boolean).join("\n\n")
   const initial = worldFor(request, roles, landmarks, purposes)
-  const plan: Delegation = await call("story_delegation", agenda,
-    [coordinator, delegate, missing && castStyle, !landmarks && mapStyle].filter(Boolean).join("\n\n"),
-    { story, world: initial, characters }, checkAssignments)
-  const cast = plan.newRoles && extendCast(roles, plan.newRoles)
-  const world = cast || plan.landmarks
-    ? worldFor(request, cast ?? roles, plan.landmarks ?? landmarks, plan.purposes ?? purposes) : initial
+  // XR casts and names places in the beat itself. Only the farm signal needs
+  // a separate character call, with just that performer's private observations.
+  const plan: Delegation = xr ? { environment: null, narrator: null, characters: [] }
+    : await call("story_delegation", withNames(assignments(active, !request.history.length)),
+      [coordinator, delegate, naming].filter(Boolean).join("\n\n"),
+      { story, world: initial, characters }, checkAssignments)
+  const plannedCast = plan.newRoles && extendCast(roles, plan.newRoles)
+  const world = plannedCast || plan.landmarks
+    ? worldFor(request, plannedCast ?? roles, plan.landmarks ?? landmarks, plan.purposes ?? purposes) : initial
   const castList = world.state.rovers.map(({ id, role }) => ({ id, role }))
   const actors = request.choices.flatMap(group => farm ? group.map(a => a.rover) : [group[0].rover])
   // A performing animal owns the decision. Consult one even if the coordinator
@@ -291,9 +302,9 @@ async function direct(openai: OpenAI, request: StoryRequest, signal: AbortSignal
   const askAgents = (tasks: Delegation, deciding?: number) =>
     consult(call, tasks, request, world, { ...story, cast: castList }, spatialStyle, deciding)
   const { proposals, failure, gateSignal } = await askAgents(plan, decider)
-  if (!proposals.length || (decider && !gateSignal)) throw failure
+  if ((!xr && !proposals.length) || (decider && !gateSignal)) throw failure
 
-  // Replay the coordinator's assignment and the independent replies in its own context.
+  // Constrain the final choice to routes that include the animal deciding the signal.
   const action = Schema.Literals(world.choices.filter(c => !decider || c.performers.some(p => p.rover === decider)).map(c => c.action))
   const hasVisit = world.choices.some(c => c.performers.some(p => p.visit || p.departure))
   const change = Schema.Struct({
@@ -315,7 +326,9 @@ async function direct(openai: OpenAI, request: StoryRequest, signal: AbortSignal
   const passage = Schema.String.check(Schema.isPattern(/\S/), Schema.isBetweenLength(1, 500))
   const event = { action, change, perspectives: Perspectives }
   const fable = { ...event, passage, words: Dialogue }
-  const decision = !farm ? Schema.Struct({ ...event, narration })
+  const custom = { ...event, narration }
+  const decision = !farm && xr ? withNames(custom)
+    : !farm ? Schema.Struct(custom)
     : plot ? Schema.Struct(fable)
     : Schema.Struct({ ...fable, plot: Schema.String.check(Schema.isPattern(/\S/), Schema.isBetweenLength(1, 320)) })
   const castLimits = farm && `For both plot and passage, the entire farm cast is
@@ -323,12 +336,15 @@ ${castList.map(r => r.role).join(", ")}. Use these exact names. Old MacDonald ma
 No other animals or people exist, even in the background or in dialogue. No props
 or unseen tasks. ${request.zones?.length ? "Only use resources inherent to a placed landmark." : "The mat has no landmarks. Name no location except the farm."}`
   const direction = [
-    coordinator, instructions, spatialStyle, changeStyle, farm ? fableStyle : storyStyle,
+    coordinator, xr && naming, `${xr ? xrDirection : reconcileStyle}\n${instructions}`,
+    spatialStyle, changeStyle, farm ? fableStyle : storyStyle,
     decider && `${roles[decider - 1]} decided to ${gateSignal!.toLowerCase()}. Honor this character's choice.
 Show the reason from their proposal in passage and change.motive. Do not ask the audience.`,
     farm && !plot && planFable, castLimits, !farm && hasVisit && visitStyle,
   ].filter(Boolean).join("\n\n")
-  const context = { story, world, characters, plan, proposals }
+  const context = {
+    story, world, characters, plan: xr ? undefined : plan, proposals: proposals.length ? proposals : undefined,
+  }
   function checkDecision(result: typeof decision.Type) {
     const { actor, other, kind } = result.change
     const group = request.choices[Number(result.action) - 1]
@@ -344,7 +360,9 @@ Show the reason from their proposal in passage and change.motive. Do not ask the
       return "Copy words exactly from the actor's quoted dialogue in passage, or use an empty string for silence."
     }
   }
-  async function reconcile(): Promise<typeof decision.Type> {
+  type Names = Pick<Delegation, "newRoles" | "landmarks" | "purposes">
+  async function reconcile(): Promise<typeof decision.Type & Names> {
+    if (xr) return call("story_beat", decision, direction, context, checkDecision)
     const format = Schema.Struct({ next: Schema.Union([decision, Schema.Struct(assignments(active, false))]) })
     const { next } = await call("story_reconcile", format, `${direction}\n\n${followUp}`, context,
       ({ next }) => "action" in next ? checkDecision(next) : checkAssignments(next))
@@ -383,6 +401,8 @@ Show the reason from their proposal in passage and change.motive. Do not ask the
   }
 
   // Keep the shared line of dialogue next to its speaker, the first performer.
+  const cast = result.newRoles ? extendCast(roles, result.newRoles) : plannedCast
+  const names = xr ? result : plan
   const { gestures, speech, spoken, speakFirst } = result.narration
   const lineText = speech.trim().replace(/^[“"]|[”"]$/g, "")
   const quote = `“${lineText}”`
@@ -390,13 +410,13 @@ Show the reason from their proposal in passage and change.motive. Do not ask the
     const { gesture, visitLead }: { gesture: string; visitLead?: string } = gestures[i]
     const role = (cast ?? roles)[rover - 1]
     const location = visit ?? (departure === undefined ? undefined : { zone: departure, relation: "leave" as const })
-    const where = location ? describeVisit(location, (landmarks ?? plan.landmarks!)[location.zone], visitLead?.trim()) : ""
+    const where = location ? describeVisit(location, (landmarks ?? names.landmarks!)[location.zone], visitLead?.trim()) : ""
     return `${where}${role} ${gesture.trim().replace(/[.!?]$/, "")}.`
   })
   const lines = story.turn === storyTurns ? [...others, lead, quote]
     : speakFirst ? [quote, lead, ...others] : [lead, quote, ...others]
   return { ...generation, narration: lines.join(" "), words: spoken ? lineText : undefined,
-    landmarks: plan.landmarks, purposes: plan.purposes, cast }
+    landmarks: names.landmarks, purposes: names.purposes, cast }
 }
 
 function storyError(message: string) {
@@ -423,9 +443,9 @@ function ask<T>(run: (openai: OpenAI, signal: AbortSignal) => Promise<T>, fallba
   })
 }
 
-export function nextBeat(request: StoryRequest) {
+export function nextBeat(request: StoryRequest, { xr = false } = {}) {
   const turn = request.beatNumber ?? request.history.length + 1
-  return ask((openai, signal) => direct(openai, request, signal),
+  return ask((openai, signal) => direct(openai, request, signal, xr),
     `Couldn’t generate turn ${turn}. Try again from the same point.`)
 }
 

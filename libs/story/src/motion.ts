@@ -18,9 +18,9 @@ export function addSample(points: readonly Sample[], point: Sample) {
 
 // Keep the points that best describe both the shape and the timing of a drag.
 // A pause on a straight line matters just as much as a bend.
-export function simplify(points: readonly Sample[]) {
+export function simplify(points: readonly Sample[], limit = maxSamples) {
   const kept = [0, points.length - 1]
-  while (kept.length < maxSamples) {
+  while (kept.length < limit) {
     let error = 1.5
     let split = 0
     let at = 0
