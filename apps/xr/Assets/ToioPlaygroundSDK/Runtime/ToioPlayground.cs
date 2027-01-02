@@ -321,6 +321,7 @@ namespace toio.Playground
                 else if (error != null) Notify(error);
             }
             ProcessPointer();
+            setup.TeachingGestures = human.Selection is { LassoOnly: false };
             setup.SweepUsesLeftHand = story.Selection?.SweepUsesLeftHand;
             ink.Destination(story.Selection ?? gesture, Playing && (!story.Open || story.Selection != null),
                 directed.Open ? directed.Playback : manual);
