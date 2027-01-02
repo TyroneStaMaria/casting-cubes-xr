@@ -13,8 +13,8 @@ namespace toio.Playground
         readonly Action<string> notify;
         readonly Action<Vector2> onDrag;
         readonly Action<int> onTurn;
-        bool left, leftReady, rightReady;
-        float openSince, turn, fistUntil, lastTracked;
+        bool left, leftReady, rightReady, swept;
+        float openSince, turn, lastTracked;
         float? bearing;
         Vector2 anchor, lastHeld;
 
@@ -161,8 +161,8 @@ namespace toio.Playground
 
             lastTracked = Time.unscaledTime;
             var hand = contact.Value;
-            // A fist can pass through a claw while closing, but shouldn't steal an established sweep.
-            if (Turning && hand.fist && Time.unscaledTime < fistUntil) Cancel();
+            // Closing a fist can pass through a claw. Only a deliberate arc owns the sweep.
+            if (Turning && hand.fist && !swept) Cancel();
 
             // A half-open fist can lose its classification before the user lets go.
             bool open = !hand.fist && !hand.pinching && !hand.claw &&
@@ -290,7 +290,7 @@ namespace toio.Playground
             {
                 Lasso.Clear();
                 Turning = true;
-                fistUntil = Time.unscaledTime + .15f;
+                swept = false;
                 anchor = Vector2.zero;
                 foreach (var start in Selected.Values) anchor += start;
                 anchor /= Selected.Count;
@@ -301,7 +301,7 @@ namespace toio.Playground
             if (radius.sqrMagnitude < 16 * 16) { bearing = null; return; }
             float angle = Mathf.Atan2(radius.y, radius.x) * Mathf.Rad2Deg;
             if (bearing.HasValue) turn = Mathf.Clamp(turn + Mathf.DeltaAngle(bearing.Value, angle), -360, 360);
-            if (Degrees != 0) fistUntil = 0;
+            if (Mathf.Abs(turn) >= 15) swept = true;
             bearing = angle;
         }
 

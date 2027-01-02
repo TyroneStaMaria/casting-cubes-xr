@@ -170,7 +170,8 @@ namespace toio.Playground
             foreach (var part in cue.performers)
             {
                 if (part == null || part.rover is < 1 or > 4 || !ids.Add(part.rover) ||
-                    part.goal is < 0 or > 3 || !cue.zones[part.goal].Contains(part.spot)) return false;
+                    part.goal is < 0 or > 3 || !manager.board.TryGetMatTarget(part.spot, out _) ||
+                    !cue.zones[part.goal].Near(part.spot)) return false;
                 var start = starts[part.rover - 1];
                 var delta = part.spot - new Vector2(start.x, start.y);
                 if (delta.magnitude < 6 || (offset.HasValue && Vector2.Distance(offset.Value, delta) > .01f)) return false;
@@ -251,14 +252,14 @@ namespace toio.Playground
             else notify(error);
         }
 
-        bool AllInside()
+        bool AllNearGoals()
         {
             foreach (var part in ready.performers)
             {
                 var actor = manager.actors[part.rover - 1];
                 var start = cueStarts[part.rover - 1];
                 if (actor.MatPosition == gesture.Selected[actor] || actor.MatPosition == new Vector2(start.x, start.y) ||
-                    !Goals[actor].Contains(actor.MatPosition)) return false;
+                    !Goals[actor].Near(actor.MatPosition)) return false;
             }
             return true;
         }
@@ -266,12 +267,12 @@ namespace toio.Playground
         void Arrived()
         {
             Playback.Stop();
-            if (!AllInside())
+            if (!AllNearGoals())
             {
                 gesture.Cancel();
                 starts = Snapshot();
                 Suggest();
-                notify("Drag again so everyone moves and ends inside.");
+                notify("Drag again so each cube moves near its landmark.");
                 return;
             }
             // Keep the measured cast separate from live poses on retries and detours.
@@ -333,13 +334,13 @@ namespace toio.Playground
                 foreach (var part in ready.performers)
                 {
                     var actor = manager.actors[part.rover - 1];
-                    if (!Goals[actor].Contains(gesture.Selected[actor] + gesture.Route.Offset))
-                        return $"{adjusted}#{part.rover} outside {ready.landmarks[part.goal]}.";
+                    if (!Goals[actor].Near(gesture.Selected[actor] + gesture.Route.Offset))
+                        return $"{adjusted}Move #{part.rover} closer to {ready.landmarks[part.goal]}.";
                 }
-                return adjusted + (Goals.Count > 1 ? "All rings inside." : $"Inside {Landmark}.");
+                return adjusted + (Goals.Count > 1 ? "All rings near their landmarks." : $"Near {Landmark}.");
             }
             if (!suggestion.HasValue) return "No clear target. Stop and make room.";
-            if (Selected) return Goals.Count > 1 ? "Match each ring to its mint number."
+            if (Selected) return Goals.Count > 1 ? "Aim near the matching mint numbers."
                 : "Check the target ring before releasing.";
             return roles;
         }
@@ -419,7 +420,8 @@ namespace toio.Playground
                 string how = ToioMRSetup.OnHeadset
                     ? "Pinch to loop around all the amber cubes. Drag your fist toward the matching mint numbers. Open your hand to move."
                     : "Left-drag one loop around all the amber cubes. Right-drag toward the matching mint numbers. Release to move.";
-                panel.ReaderPage(title, turn, $"Place all four cubes on the mat. {how}", exit, default, ("Prepare", ShowCue));
+                panel.ReaderPage(title, turn, $"Keep all four cubes on the mat. Props can cross the outlines or sit off the mat. Mark obstacles with Edit blocks. {how}",
+                    exit, default, ("Prepare", ShowCue));
             }
         }
     }

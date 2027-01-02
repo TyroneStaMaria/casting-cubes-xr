@@ -1,5 +1,5 @@
 import { pigCast, pigZones, type Direction } from "@casting-cubes/contracts"
-import { placeAt } from "@casting-cubes/story/landmarks"
+import { pigPlaceAt } from "@casting-cubes/story/landmarks"
 import { distance, snapshot, stopAll, type Point, type Rover } from "@casting-cubes/story/simulation"
 import { Effect, Result } from "effect"
 import { useEffect, useEffectEvent, useState } from "react"
@@ -107,18 +107,17 @@ export function useDirector() {
     setTurn(current => current?.gesture?.pointer === pointer ? { ...current, gesture: undefined } : current)
   }
 
-  // A previous arrival, merely crossing a boundary, or stopping inside it
-  // cannot commit the proposed session. Only a completed user drag can.
+  // Passing near a landmark or pressing Stop cannot complete a user drag.
   const finishLeg = useEffectEvent(() => {
     if (turn?.step !== "moving" || !actor || !cue) return
-    if (actor.status === "Arrived" && placeAt(actor, cue.zones) === cue.goal) {
+    if (actor.status === "Arrived" && pigPlaceAt(actor, cue.zones) === cue.goal) {
       const completed = { ...cue, arrival: snapshot(rovers).rovers }
       setLast(completed)
       setTurn(undefined)
       if (cue.number < cue.total) void prepare(completed)
     } else {
       setTurn({ cue, step: "fist", hint: actor.status === "Blocked"
-        ? "Path blocked. Try another direction." : `Drag again to reach ${cue.landmarks[cue.goal]}.` })
+        ? "Path blocked. Try another direction." : `Drag closer to ${cue.landmarks[cue.goal]}.` })
     }
   })
   useEffect(() => {

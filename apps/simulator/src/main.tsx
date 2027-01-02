@@ -53,7 +53,7 @@ function App() {
   const showStory = mode === "story"
   const directed = mode === "directed"
   const selected = rovers.find(r => r.id === selection)!
-  const story = useStory(rovers, setRovers, selected, speed)
+  const story = useStory(rovers, setRovers, selected, speed, showStory)
   const director = useDirector()
   const [copyLabel, setCopyLabel] = useState("Copy state")
   const moveButton = useRef<HTMLButtonElement>(null)
@@ -80,19 +80,19 @@ function App() {
     return () => cancelAnimationFrame(frame)
   }, [moving, motionSpeed, updateRovers])
 
-  function stopRovers() {
-    story.cancel()
+  function stopRovers(pauseStory = false) {
+    story.cancel(pauseStory)
     setRovers(stopAll)
   }
 
-  const stop = directed ? director.stop : stopRovers
+  const stop = directed ? director.stop : () => stopRovers(showStory)
 
   function changeMode(next: Mode) {
     if (mode === next) return
     if (directed) director.stop()
     // A prepared Human-led turn remains valid on its separate mat until
     // Rovers can change the poses it was planned against.
-    const active = story.busy || story.loading || story.naming || story.placement
+    const active = story.busy || story.loading || story.draft || story.placement
     if (next === "rovers" || (next === "directed" && active)) stopRovers()
     setMode(next)
   }
@@ -216,7 +216,7 @@ function App() {
         ) : <div className="hints">
           {showStory ? <span role="status"><Hand />
             {story.preview ? `Previewing on ${story.roleFor(selection) ?? `Rover ${selection}`} · Esc to stop`
-              : story.loading ? "Preparing the first turn…"
+              : story.loading ? "Loading the next cue…"
               : story.recording ? "Release to finish the demonstration or press Esc to cancel."
               : story.draft?.movement.kind === "turn" ? "Drag the round handle around the cube to teach a turn."
               : story.draft?.movement.kind === "move" ? "Drag the rover along its heading to set the distance."

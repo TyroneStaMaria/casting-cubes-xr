@@ -76,7 +76,7 @@ namespace toio.Playground
 
         Ray? ReadHand(OVRHand hand, ref ToioMRSetup.HandContact? contact, ref MaterialPropertyBlock applied)
         {
-            contact = ReadContact(hand, contact);
+            contact = ReadContact(hand, contact, setup.TeachingGestures);
             // Keep the captured hand amber until teaching accepts the release.
             bool sweeping = setup.SweepUsesLeftHand == (hand == left);
             var tint = sweeping || contact?.claw == true ? clawTint : contact?.fist == true ? fistTint : null;
@@ -91,7 +91,7 @@ namespace toio.Playground
             return new Ray(pose.position, pose.forward);
         }
 
-        static ToioMRSetup.HandContact? ReadContact(OVRHand hand, ToioMRSetup.HandContact? previous)
+        static ToioMRSetup.HandContact? ReadContact(OVRHand hand, ToioMRSetup.HandContact? previous, bool teaching)
         {
             if (!hand.IsTracked || !hand.IsDataValid || hand.IsSystemGestureInProgress) return null;
 
@@ -146,16 +146,20 @@ namespace toio.Playground
                 thumbGap < (previous?.pinching == true ? .035f : .022f);
             float reach = Vector3.Dot(tip - indexBase, forward) / palmLength;
             bool lassoPinch = pinch && (!indexCurled || reach >= (wasFist ? .3f : .22f));
-            bool fist = !lassoPinch && (wasFist ? curled >= 2 && reach < .65f : curled >= 3 && reach < .4f);
+            var littleTip = Joint(Bone.XRHand_LittleTip, Bone.Hand_PinkyTip);
+            float span = Vector3.Dot(tip - littleTip, across.normalized);
+            bool spread = thumbGap > palmLength * .55f && span > across.magnitude * 1.15f;
+            // A closing fist can lose a tracked curl under the palm. Only relax
+            // entry for teaching, when the fingertips tuck in and lose their spread.
+            bool tucked = teaching && !spread && reach < .22f && curled >= 2;
+            bool fist = !lassoPinch && (tucked || (wasFist ? curled >= 2 && reach < .65f : curled >= 3 && reach < .4f));
             bool pinching = !fist && pinch;
 
             // Enter with a spread, palm-down grip. Keep it through changes in
             // finger spacing as the wrist turns, until the fingers open.
-            var littleTip = Joint(Bone.XRHand_LittleTip, Bone.Hand_PinkyTip);
-            float span = Vector3.Dot(tip - littleTip, across.normalized);
             float palmDown = Vector3.Dot(palmNormal, Vector3.down);
             bool claw = !pinch && !fist && (wasClaw ? bent >= 2 || curled >= 2
-                : bent >= 3 && palmDown > .65f && thumbGap > palmLength * .55f && span > across.magnitude * 1.15f);
+                : bent >= 3 && palmDown > .65f && spread);
             bool wasOpen = previous is { pinching: false, fist: false, claw: false };
             return new ToioMRSetup.HandContact
             {

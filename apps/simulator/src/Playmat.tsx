@@ -286,7 +286,6 @@ export function Playmat({ rovers, selected, showGrid, teaching, select, place, a
       rover, start: { x, y }, time: event.timeStamp, angle, turn,
     }
     if (teaching) {
-      teaching.discardTurn()
       if (draft?.kind === "move") teaching.setRecording({ ...draft, dots: 0 })
       else if (draft?.kind === "turn") teaching.setRecording({ ...draft, degrees: turn })
       else teaching.setRecording({

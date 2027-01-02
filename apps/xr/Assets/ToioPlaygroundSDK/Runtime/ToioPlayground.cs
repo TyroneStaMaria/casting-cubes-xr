@@ -292,7 +292,7 @@ namespace toio.Playground
             panel?.CancelInteraction();
             if (story?.Open == true)
             {
-                story.Stop(story == directed ? "Stopped. Retry when ready." : "Stopped. Prepare again when ready.");
+                story.Stop("Stopped. Retry when ready.");
                 BuildPanel();
             }
             manager.StopAll();
@@ -321,6 +321,7 @@ namespace toio.Playground
                 else if (error != null) Notify(error);
             }
             ProcessPointer();
+            setup.TeachingGestures = human.Selection is { LassoOnly: false };
             setup.SweepUsesLeftHand = story.Selection?.SweepUsesLeftHand;
             ink.Destination(story.Selection ?? gesture, Playing && (!story.Open || story.Selection != null),
                 directed.Open ? directed.Playback : manual);

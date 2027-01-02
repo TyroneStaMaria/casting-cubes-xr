@@ -10,7 +10,8 @@ export type StorySession = {
   purposes?: readonly string[]
 }
 
-export function commitTurn(session: StorySession, turn: StoryResult, rovers: Rover[], zones: readonly Zone[], landmarks: readonly string[]) {
+export function commitTurn(session: StorySession, turn: StoryResult, rovers: Rover[], zones: readonly Zone[],
+  landmarks: readonly string[], locate = placeAt) {
   const { actions, narration, plot, gateSignal, change, perspectives, words } = turn
   const poses = new Map(rovers.map(r => [r.id, r]))
   if (actions.some(a => poses.get(a.rover)?.status !== "Arrived")) return
@@ -34,7 +35,7 @@ export function commitTurn(session: StorySession, turn: StoryResult, rovers: Rov
     for (const { rover: actor, primitives } of observations) {
       // A passing witness needn't know where the performer ended up.
       const performer = poses.get(actor)!
-      const zone = distance(rover, performer) <= encounterRange ? placeAt(performer, zones) : undefined
+      const zone = distance(rover, performer) <= encounterRange ? locate(performer, zones) : undefined
       memories.push({
         turn: history.length, kind: actor === self ? "did" : "saw", actor, primitives,
         at: zone === undefined ? undefined : landmarks[zone],
