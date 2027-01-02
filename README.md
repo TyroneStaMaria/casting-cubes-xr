@@ -39,10 +39,10 @@ Run `pnpm build:simulator` for a production build in `apps/simulator/dist/`. Run
 
 Set the API key as described under [Human-led storytelling](#human-led-storytelling) and run `pnpm dev`. Choose **LLM-led → Start story**. Cubes 1–3 play the three pigs and cube 4 plays the wolf. This mode has its own mat and needs no taught movements.
 
-1. Read the direction. The highlighted outline is the destination. The dot suggests a clear spot inside it.
+1. Read the direction. The highlighted outline shows the general location. The dot suggests one clear spot.
 2. **Lasso** the named cube with a left-drag loop. Select just that cube.
 3. For the **fist** gesture, right-drag to preview a move and release to send it. On a touchscreen, trace a loop, then drag with one finger. Use short drags to go around other cubes. A red preview means the move is blocked.
-4. When the cube stops with its center inside the outline, read the passage below the mat. The next direction loads automatically. **Esc** or **Stop all** stops a move or cancels a request. **Reset** starts this mode over without changing your Human-led setup.
+4. When the cube finishes a drag near the highlighted place, read the passage below the mat. Its center can be up to 10 dots outside the outline. The next direction loads automatically. **Esc** or **Stop all** stops a move or cancels a request. **Reset** starts this mode over without changing your Human-led setup.
 
 The 12 passages follow [Joseph Jacobs’s telling](https://www.gutenberg.org/files/7439/7439-h/7439-h.htm). The wolf eats the first two pigs. Leave their cubes parked at their houses. Hill Road stands for the trips to the turnip field, apple tree and fair. The coordinator consults the same environment, narrator and character agents as Human-led. They choose how to stage each passage from the available positions. Only the user moves the cubes.
 
@@ -135,12 +135,14 @@ If Quest cannot connect, compare the address in the error with the computer’s 
 
 Wait for **4 connected**, then choose **LLM-led → Prepare**. Keep all four cubes on the mat. **#1–3** play the pigs and **#4** plays the wolf. No teaching is needed.
 
+The outlines are location guides. Place props where the audience can see them, near or across an outline, straddling the mat edge or entirely off the mat. The app tracks the cubes. Use **Edit blocks** to mark any part of a prop that could obstruct a route on the mat.
+
 The AI directs a new telling of **The Three Little Pigs**. The houses and cast stay familiar. The AI invents the dilemma, decides how the characters respond and writes each passage using the completed story and current positions. It chooses who moves together and where. You stage each move. The story closes in 7–12 turns, with one final passage after the conflict is resolved.
 
 1. Look just beyond the far edge of the mat for the cue. Amber numbers mark the requested cubes. Matching mint numbers show suggested spots. Two pigs might head for different houses in the same drag. The **robot** icon shows all four roles and connections.
 2. **Lasso all the requested cubes in one loop**, leaving everyone else out. On Quest, pinch, trace the loop and release. On desktop, left-drag the loop. A red loop means a cube is missing or an extra cube is inside.
 3. **Make a fist** above the mat and drag. The group keeps its spacing. Check every route and target ring, then open your hand to move. On desktop, right-drag and release. Routes can bend around cubes and marked blocks. A red preview cancels the whole move on release.
-4. Each cube’s center must settle inside its own highlighted landmark. The numbered spots are suggestions. If anyone stops short, the group stays selected. Drag again to bring everyone inside. The reader reveals one passage for the whole group.
+4. Move each cube near its highlighted landmark. The numbered spots are suggestions. Each cube’s center can stop up to 10 dots outside the outline. If anyone stops short, the group stays selected for another drag. The reader reveals one passage when everyone arrives.
 5. The next direction loads while you read. Choose **Show cue** when ready, then lasso again. Before selecting, choose **Reread** to return to the latest passage. **Earlier** steps back through completed passages and **Latest passage** returns to the current one. Browsing never moves the cubes.
 
 **Stop** stays at the lower left. Use your free hand on Quest or press **Space** on desktop to cancel a request or interrupt a move. Choose **Retry** and lasso again. **Exit story** or closing the reader with the sliders icon keeps completed passages for the current session. If the path is cut off, choose **Stop → Exit story**, make room, then reopen **LLM-led**. Choose **Show cue** to continue from a saved passage or **Prepare** for the first turn. After a completed turn, choose **Stop → Restart** or **Restart** at the end to begin again from the current positions.

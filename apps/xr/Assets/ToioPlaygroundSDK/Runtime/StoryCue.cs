@@ -37,12 +37,15 @@ namespace toio.Playground
         public int id, x, y;
         public UnityEngine.Rect Bounds => new(x - 35, y - 27, 70, 54);
 
-        // Match the rounded outline, including points on its boundary.
-        public bool Contains(UnityEngine.Vector2 center)
+        // Match pigPlaceAt in the story service. Only LLM-led uses this margin.
+        public const int GuideMargin = 10;
+        public bool Near(UnityEngine.Vector2 center) => Contains(center, GuideMargin);
+
+        public bool Contains(UnityEngine.Vector2 center, int margin = 0)
         {
             float dx = Math.Max(0, Math.Abs(center.x - x) - Bounds.width / 2 + Radius);
             float dy = Math.Max(0, Math.Abs(center.y - y) - Bounds.height / 2 + Radius);
-            return dx * dx + dy * dy <= Radius * Radius;
+            return dx * dx + dy * dy <= (Radius + margin) * (Radius + margin);
         }
     }
 

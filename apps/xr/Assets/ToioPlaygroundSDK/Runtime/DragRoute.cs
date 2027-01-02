@@ -128,8 +128,7 @@ namespace toio.Playground
                 return true;
             }
 
-            // The final connection may begin outside the landmark. Only the
-            // destination itself has to be inside its outline.
+            // The final connection may begin away from the landmark.
             Explore();
             float best = 4 * Step * Step;
             int end = -1;
@@ -164,18 +163,17 @@ namespace toio.Playground
             Points.Clear();
             if (!Map(selection)) return false;
 
-            // Intersect each performer's target in offset space. Once all rings
-            // are aimed inside, an adjustment must keep every ring inside.
+            // Keep a common target rectangle inside the rounded guides and playable mat.
             bool aimed = Goals.Count > 0;
             var low = min;
             var high = max;
             foreach (var (actor, zone) in Goals)
             {
                 if (!selection.TryGetValue(actor, out var start)) return false;
-                if (!suggestion && !zone.Contains(start + offset)) { aimed = false; break; }
-                var inset = Vector2.one * StoryZone.Radius;
-                low = Vector2.Max(low, zone.Bounds.min + inset - start);
-                high = Vector2.Min(high, zone.Bounds.max - inset - start);
+                if (!suggestion && !zone.Near(start + offset)) { aimed = false; break; }
+                var padding = Vector2.one * (StoryZone.GuideMargin - StoryZone.Radius);
+                low = Vector2.Max(low, zone.Bounds.min - padding - start);
+                high = Vector2.Min(high, zone.Bounds.max + padding - start);
             }
             if (aimed && suggestion)
             {
@@ -198,7 +196,9 @@ namespace toio.Playground
             {
                 float error = (p - offset).sqrMagnitude;
                 if (error >= best || (suggestion ? p.sqrMagnitude < 144 : Vector2.Dot(p, offset) <= 0)) return;
-                if (aimed && (p.x < low.x || p.x > high.x || p.y < low.y || p.y > high.y)) return;
+                if (aimed)
+                    foreach (var (actor, zone) in Goals)
+                        if (!zone.Near(selection[actor] + p)) return;
                 best = error;
                 target = p;
             }
@@ -206,12 +206,14 @@ namespace toio.Playground
             if (target != default && Connect(target)) return true;
             if (!aimed) return false;
 
-            // A narrow common target can fall between grid cells.
+            // A clear corner across a prop mustn't hide a reachable one on this side.
             target = default;
             for (int i = 0; i < 4; i++)
             {
                 var p = new Vector2(i < 2 ? low.x : high.x, i % 2 == 0 ? low.y : high.y);
-                if (Clear(p, EndpointPadding)) Consider(p);
+                if (!Clear(p, EndpointPadding) || !Connect(p)) continue;
+                Consider(p);
+                Points.Clear();
             }
             return target != default && Connect(target);
         }

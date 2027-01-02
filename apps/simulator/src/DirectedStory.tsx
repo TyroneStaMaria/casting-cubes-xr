@@ -1,5 +1,5 @@
 import { pigCast, pigLandmarks, pigZones } from "@casting-cubes/contracts"
-import { placeAt, zoneSize } from "@casting-cubes/story/landmarks"
+import { pigPlaceAt, zoneSize } from "@casting-cubes/story/landmarks"
 import { clearance } from "@casting-cubes/story/routing"
 import { mat } from "@casting-cubes/story/simulation"
 import { ArrowRight, BookOpen, Grab, Lasso, LoaderCircle, Play, RotateCcw, Users } from "lucide-react"
@@ -97,7 +97,7 @@ export function DirectorCaption({ director }: { director: Director }) {
       <span>{turn.step === "lasso" ? <Lasso /> : <Grab />}
         {turn.hint ?? (turn.step === "lasso" ? `Lasso #${cue.rover} ${cue.cast[cue.rover - 1]}.`
           : turn.step === "moving" ? "Moving… Press Esc to stop."
-          : `Selected · Aim for the dot or any clear spot inside ${cue.landmarks[cue.goal]}.`)}
+          : `Selected · Aim for any clear spot near ${cue.landmarks[cue.goal]}. The dot is a suggestion.`)}
       </span>
     </div>}
     {last && <div className="caption">
@@ -123,7 +123,7 @@ export function DirectorPanel({ director }: { director: Director }) {
           : loading ? <p className="thinking"><LoaderCircle />Preparing the {last ? "next" : "first"} direction…</p>
           : error ? <p className="story-error">{error}</p>
           : last ? <p>Story paused after turn {last.number}.</p>
-          : <p>The storyteller names a cube and a destination. Guide the cube there to reveal the next part of the story.</p>}
+          : <p>Move the named cube near the highlighted place to reveal the next passage. The outline and dot are guides.</p>}
       </div>
       {!cue && !loading && <button className="move" onClick={finished ? director.reset : () => void director.prepare()}>
         {finished ? <><RotateCcw />Start over</> : <><Play />{error ? "Retry" : last ? "Continue story" : "Start story"}</>}
@@ -133,7 +133,7 @@ export function DirectorPanel({ director }: { director: Director }) {
       <h3><Users />Cast</h3>
       {rovers.map(r => {
         const active = cue?.rover === r.id
-        const place = placeAt(r, scene?.zones ?? pigZones)
+        const place = pigPlaceAt(r, scene?.zones ?? pigZones)
         return <div key={r.id} className={`row-heading rover-${r.id}`} aria-current={active ? "step" : undefined}>
           <b>{r.id}</b><strong>{pigCast[r.id - 1]}</strong>
           {active ? <span><ArrowRight />{landmarks[cue.goal]}</span> : <span>{place === undefined ? "On the mat" : landmarks[place]}</span>}

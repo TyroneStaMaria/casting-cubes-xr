@@ -269,7 +269,7 @@ const XrCue = Schema.Struct({
 // receives a motor command or a path to play.
 const PigId = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: pigCast.length }))
 const PigPoses = Schema.Array(Schema.Struct({ id: PigId, ...XrPose.fields })).check(Schema.isBetweenLength(4, 4))
-// The user chooses where to stop within the outline. Settle the proposed beat
+// The user chooses where to stop near the landmark. Settle the proposed beat
 // with those measured poses before asking the agents for the next direction.
 const DirectionSession = Schema.fromJsonString(Schema.Struct({
   history: StoryRequest.fields.history,

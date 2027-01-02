@@ -1,4 +1,4 @@
-import type { Visit } from "@casting-cubes/contracts"
+import { pigZones, type Visit } from "@casting-cubes/contracts"
 import { signedTurn, type Pose } from "./motion.ts"
 
 // The drawn outlines and the planner use the same rounded rectangles in mat dots.
@@ -20,6 +20,12 @@ export function distanceToPlace(p: Pose, zone: Zone) {
 
 export function placeAt(p: Pose, zones: readonly Zone[]) {
   return zones.find(z => distanceToPlace(p, z) === 0)?.id
+}
+
+// Match Unity's StoryZone.GuideMargin. A 10-dot margin keeps the LLM-led
+// guides distinct across the 22-dot gap between adjacent house outlines.
+export function pigPlaceAt(p: Pose, zones: readonly Zone[] = pigZones) {
+  return zones.find(z => distanceToPlace(p, z) <= 10)?.id
 }
 
 // Count crossings along the routed path, including the middle of a drawing.

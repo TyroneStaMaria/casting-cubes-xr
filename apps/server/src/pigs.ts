@@ -1,7 +1,7 @@
 import {
   pigCast, pigLandmarks, pigZones, type DirectionRequest, type StoryRequest, type Visit,
 } from "@casting-cubes/contracts"
-import { placeAt, zoneSize } from "@casting-cubes/story/landmarks"
+import { pigPlaceAt, zoneSize } from "@casting-cubes/story/landmarks"
 import { clearance, closestPass } from "@casting-cubes/story/routing"
 import { distance, inside, occupied, snapshot, type Rover } from "@casting-cubes/story/simulation"
 import { commitTurn } from "@casting-cubes/story/storyMemory"
@@ -82,14 +82,13 @@ function onStage(actors: Rover[], completed: number) {
   return actors.filter(r => r.id > eaten)
 }
 
-// A corner is a suggestion. A different clear spot inside the same outline
-// counts too. Prefer a single unobstructed drag when one is available.
+// Suggest a clear spot near the landmark, preferring a single unobstructed drag.
 function destinations(actors: Rover[], live: Rover[], ids: number[], goal: Visit["zone"]) {
   const zone = pigZones[goal]
   const options: StoryRequest["choices"][number][] = []
   const straight: typeof options = []
   for (const actor of live.filter(r => ids.includes(r.id))) {
-    const origin = placeAt(actor, pigZones)
+    const origin = pigPlaceAt(actor)
     const rover = actor.id
     const others = actors.filter(r => r.id !== rover)
     for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
@@ -126,15 +125,15 @@ export function directPigs({ session, rovers, arrival, ensemble = false }: Direc
       if (ensemble && history.at(-1)?.change?.open === "") return yield* fail("The story has ended. Start over to perform again.")
       const arrived = cast(arrival?.length ? arrival : rovers)
       const starts = pending.starts && cast(pending.starts)
-      if (ensemble && (!arrival?.length || !starts || !validCast(starts) || !validCast(arrived))) {
+      if (!validCast(arrived) || (ensemble && (!arrival?.length || !starts || !validCast(starts)))) {
         return yield* fail("Check the saved direction and all four cubes at arrival.")
       }
       if (!ensemble && (starts || pending.actions.length !== 1)) return yield* fail("Continue this group with ensemble enabled.")
       for (const { rover, visit } of pending.actions) {
         const actor = arrived[rover - 1]
         if (!actor || actor.id !== rover || actor.status === "Arrived" || !visit ||
-          placeAt(actor, pigZones) !== visit.zone || (starts && distance(actor, starts[rover - 1]) === 0)) {
-          return yield* fail("Finish each requested move inside its highlighted landmark first.")
+          pigPlaceAt(actor) !== visit.zone || (starts && distance(actor, starts[rover - 1]) === 0)) {
+          return yield* fail("Move each requested cube near its highlighted landmark first.")
         }
         arrived[rover - 1] = { ...actor, status: "Arrived" }
       }
@@ -143,7 +142,7 @@ export function directPigs({ session, rovers, arrival, ensemble = false }: Direc
       const actions = pending.actions.map(a => ({
         ...a, primitives: ensemble ? a.primitives : ["Fist move"], witnesses: witnesses(live, a.rover, arrived[a.rover - 1]),
       }))
-      const completed = commitTurn(session, { ...pending, actions }, live, pigZones, pigLandmarks)
+      const completed = commitTurn(session, { ...pending, actions }, live, pigZones, pigLandmarks, pigPlaceAt)
       if (!completed) return yield* fail("Check the performing cube and try again.")
       history = completed.history
       characters = completed.characters
@@ -155,19 +154,19 @@ export function directPigs({ session, rovers, arrival, ensemble = false }: Direc
     const { goal } = scene
     const ids = scene.rover ? [scene.rover] : goal === 3 ? [3, 4] : [history.at(-1)!.actions[0].rover]
     const choices = destinations(actors, live, ids, goal)
-    if (!choices.length) return yield* fail(`Make room inside ${pigLandmarks[goal]} and try again.`)
+    if (!choices.length) return yield* fail(`Make room near ${pigLandmarks[goal]} and try again.`)
     const beat = yield* nextBeat({
       story: "The Three Little Pigs. Each pig seeks a home. The hungry wolf wants a way in.",
       history, characters: characters.filter(c => live.some(r => r.id === c.rover)),
       cast: pigCast, landmarks: pigLandmarks, purposes: ["Build in straw", "Build in sticks", "Resist the wolf", "Outwit the wolf"],
       state: snapshot(live), library: [], choices,
-      zones: pigZones.map(z => ({ ...z, occupants: live.filter(r => placeAt(r, pigZones) === z.id).map(r => r.id) })),
+      zones: pigZones.map(z => ({ ...z, occupants: live.filter(r => pigPlaceAt(r) === z.id).map(r => r.id) })),
     }, { pigCue: scene })
     const [{ rover, primitives }] = beat.actions
     const [{ end: { x, y } }] = choices.find(([a]) => a.rover === rover && a.primitives[0] === primitives[0])!
     return {
       number: history.length + 1, total: scenes.length, rover, goal, spot: { x, y },
-      direction: `Move #${rover} ${pigCast[rover - 1]} inside ${pigLandmarks[goal]}, near the ${primitives[0]}.`,
+      direction: `Move #${rover} ${pigCast[rover - 1]} near ${pigLandmarks[goal]}.`,
       narration: beat.narration, cast: pigCast, landmarks: pigLandmarks, zones: pigZones,
       session: { history, characters, pending: beat },
     }
