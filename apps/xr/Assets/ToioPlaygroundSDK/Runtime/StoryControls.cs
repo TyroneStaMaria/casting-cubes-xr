@@ -42,7 +42,7 @@ namespace toio.Playground
         bool placing;
         public bool Open { get; private set; }
         public bool Reading => Open && page == Page.Performance;
-        // Turn zero is the opening. Only Show cue advances past the completed text.
+        // Turn zero is the opening. Only Proceed advances past the completed text.
         StoryCue Cue => story.Playing ?? (readerTurn == story.Number ? story.Ready : null);
         public bool Capturing => teaching.Gesture.Active;
         public CubeGesture Selection => Open && story.Previewing == null &&
@@ -121,6 +121,7 @@ namespace toio.Playground
             Stop();
             page = next == Page.Library && Library.Count == 0 ? Page.Teach : next;
             teaching.Gesture.LassoOnly = page == Page.Library;
+            if (page == Page.Performance) story.Prepare();
             rebuild();
         }
 
@@ -239,8 +240,8 @@ namespace toio.Playground
             PerformanceMap(cue);
 
             void Read(int turn) { readerTurn = turn; textPage = 0; rebuild(); }
-            void Halt() { Stop("Stopped. Prepare again when ready."); rebuild(); }
-            void Prepare() { story.Prepare(); rebuild(); }
+            void Halt() { Stop("Stopped. Retry when ready."); rebuild(); }
+            void Retry() { story.Prepare(); rebuild(); }
             void Next() { story.Next(); rebuild(); }
             void Restart() { story.Reset(); Show(Page.Performance); }
 
@@ -255,7 +256,7 @@ namespace toio.Playground
             {
                 string cast = string.Join(" + ", Array.ConvertAll(cue.tracks, t => $"#{t.rover} {Role(t.rover - 1)}"));
                 if (cast.Length > 32) cast = string.Join(" + ", Array.ConvertAll(cue.tracks, t => $"#{t.rover}"));
-                // Keep Next away from Show cue so a double tap cannot start the robots.
+                // Keep Next away from Proceed so a double tap cannot start the robots.
                 if (story.Playing != null)
                     Display($"Moving   ·   {cast}", cue.narration, stop, default, ("Performing...", null), true);
                 else
@@ -264,8 +265,10 @@ namespace toio.Playground
             }
 
             string text = readerTurn == 0 ? story.Setup.story : story.Passages[readerTurn - 1];
-            (string, Action) left = story.Loading || story.Ready != null ? stop : ("Setup", () => Show(Page.Setup));
-            (string, Action) earlier = readerTurn > 0 ? ("Earlier", () => Read(readerTurn - 1)) : default;
+            bool pending = story.Loading || story.Ready != null;
+            (string, Action) setup = ("Setup", () => Show(Page.Setup));
+            var left = pending ? stop : setup;
+            (string, Action) earlier = readerTurn > 0 ? ("Earlier", () => Read(readerTurn - 1)) : pending ? setup : default;
             if (readerTurn < latest)
                 Display("Earlier passage", text, left, earlier, ("Latest passage", () => Read(latest)));
             else if (story.Finished)
@@ -273,8 +276,8 @@ namespace toio.Playground
             else
             {
                 string title = story.Setup.farm ? "Farm fable" : "Custom story";
-                (string, Action) action = story.Loading ? ("Preparing...", null)
-                    : story.Ready != null ? ("Show cue", () => Read(story.Number)) : ("Prepare", Prepare);
+                (string, Action) action = story.Loading ? ("Loading cue...", null)
+                    : story.Ready != null ? ("Proceed", () => Read(story.Number)) : ("Retry", Retry);
                 Display(story.Message ?? title, text, left, earlier, action, story.Message != null);
             }
         }
@@ -322,7 +325,7 @@ namespace toio.Playground
             panel.Row(("Load browser", story.Loading ? null : () => { story.LoadSetup(); rebuild(); }, Mint),
                 ("Farm fable", story.Loading ? null : () => { story.Reset(StorySetup.Farm()); Show(Page.Performance); }, default));
             panel.Row(("Exit story", BackToCubes, default),
-                (story.Loading ? "Cancel" : "Back", () => Show(Page.Performance), Mint));
+                (story.Loading ? "Cancel" : "Open story", () => Show(story.Loading ? Page.Setup : Page.Performance), Mint));
         }
 
         void Preview(StoryMovement movement)
@@ -357,8 +360,11 @@ namespace toio.Playground
             panel.Row((full ? "Library full" : "Teach another", full ? null : () => Show(Page.Teach), default),
                 ("Remove", () => { Library.RemoveAt(movementIndex); Show(Page.Library); }, default));
             if (manager.actors.Length is >= 1 and <= 6)
+            {
+                panel.Row(("Setup", () => Show(Page.Setup), default));
                 panel.Row(("Back to cubes", BackToCubes, default),
                     (story.Last == null ? "Start story" : "Resume story", () => Show(Page.Performance), Mint));
+            }
             else
             {
                 panel.Note("Stories support one to six cube roles.");

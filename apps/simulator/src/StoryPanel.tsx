@@ -220,7 +220,7 @@ function ShareSetup({ story }: { story: Story }) {
       Effect.timeout("5 seconds"), Effect.result,
     ))
     setSending(false)
-    setMessage(Result.isSuccess(result) ? "On XR, teach a move, then choose Start story → Setup → Load browser."
+    setMessage(Result.isSuccess(result) ? "On XR, teach a move, then choose Setup → Load browser."
       : result.failure._tag === "StoryError" ? result.failure.message : "Can’t share. Check the server.")
   }
 
@@ -237,7 +237,7 @@ function PerformerPicker({ story }: { story: Story }) {
   const { performers, rovers, busy, setPerformers: choose } = story
   return (
     <div className="performers" role="group" aria-label="Rovers for the next turn">
-      <button disabled={busy} aria-pressed={!performers.length} onClick={() => choose([])}>Auto</button>
+      <button disabled={busy} aria-pressed={!performers.length} onClick={() => { if (performers.length) choose([]) }}>Auto</button>
       {rovers.map(({ id }) => {
         const active = performers.includes(id)
         const role = story.roleFor(id)
@@ -252,10 +252,16 @@ function PerformerPicker({ story }: { story: Story }) {
 }
 
 export function StoryPanel({ story, stop, reset }: { story: Story; stop: () => void; reset: () => void }) {
-  const { library, history, log, playing, loading, ready, busy, error, turnError, finished } = story
+  const { library, history, log, playing, loading, ready, busy, error, turnError, stopped, finished } = story
   const [showLog, setShowLog] = useState(false)
   const reading = !!playing || (showLog && (loading || ready || history.length > 0))
   const turn = `Turn ${history.length + 1} of ${storyTurns}`
+
+  function advance() {
+    setShowLog(true)
+    if (turnError || stopped) story.retry()
+    else if (reading) story.play()
+  }
 
   if (story.draft) return <div className="panel story"><MovementEditor story={story} /></div>
 
@@ -308,25 +314,28 @@ export function StoryPanel({ story, stop, reset }: { story: Story; stop: () => v
           </div>
         )}
         {!reading && <ShareSetup story={story} />}
-        {!reading && (!!history.length || !!ready) && <button className="tool" onClick={() => setShowLog(true)}><BookOpen />{history.length ? "Story so far" : "Read first turn"}</button>}
+        {!reading && !!history.length && !ready && <button className="tool" onClick={() => setShowLog(true)}><BookOpen />Story so far</button>}
       </div>
       <div className="performance">
         <div role="status">
           {playing ? <p className="thinking">{turn} · Playing
             {playing.actions.length > 1 && ` · ${playing.actions.length} rovers`}</p>
-            : loading ? <p className="thinking"><LoaderCircle />{turn} · Preparing…</p>
-            : ready ? <p className="thinking">{turn} · Ready{ready.repeatsLast && " · Only the last move fits. Next repeats it."}</p>
             : turnError || error ? <p className="story-error">{turnError ?? error}</p>
+            : loading ? <p className="thinking"><LoaderCircle />{turn} · Loading cue…</p>
+            : ready ? <p className="thinking">{turn} · {reading ? "Ready" : "Proceed to read the cue"}{ready.repeatsLast && " · Only the last move fits. Next repeats it."}</p>
             : finished ? <p className="ending"><strong>The end</strong> · {storyTurns} of {storyTurns} turns complete</p>
+            : !story.text.trim() ? <p>Write an opening or choose Farm fable.</p>
             : story.needsGate ? <p>Place the Gate on the mat to play the farm story.</p>
             : !library.length ? <p>Teach a movement, then cue one turn at a time.</p>
+            : stopped ? <p>Story stopped. Resume to load a new cue.</p>
             : <p>{turn} · Pick who moves together.</p>}
         </div>
         {!finished && !!library.length && <PerformerPicker story={story} />}
         {finished ? <button className="move" disabled={busy} onClick={reset}><RotateCcw />Start over</button>
           : <div className="edit-actions">
-            <button className="move" disabled={!story.canPlay} onClick={() => { setShowLog(true); story.play() }}>
-              <Play />{turnError ? "Retry" : ready || playing || loading ? "Next" : history.length ? "Prepare turn" : "Prepare story"}
+            <button className="move" disabled={!story.canCue || loading} onClick={advance}>
+              {turnError ? <><RotateCw />Retry</> : stopped ? <><RotateCw />Resume</>
+                : reading ? <><Play />Next</> : <><BookOpen />Proceed</>}
             </button>
             <button className="reset" disabled={!playing && !loading && !ready} onClick={stop}>
               <Square fill="currentColor" />Stop story

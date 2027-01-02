@@ -68,11 +68,11 @@ export function prepareXr({ setup, session, rovers, performers, goal }: XrReques
     const library = payload.library.map(m => m.kind === "path" && m.samples.length > promptSamples
       ? { ...m, samples: simplify(m.samples, promptSamples) } : m)
     const plan = resolve(yield* nextBeat({ ...payload, library }, { xr: true }))
-    if (!plan) return yield* fail("The story chose an unavailable route. Prepare again.")
+    if (!plan) return yield* fail("The story chose an unavailable route. Retry this turn.")
     const { beat, group } = plan
     const landmarks = setup.farm ? farmLandmarks : beat.landmarks ?? session.landmarks
     const cast = setup.farm ? farmAnimals.slice(0, Math.max(...ids)).map(a => a.name) : beat.cast ?? session.cast
-    if (!cast || !landmarks) return yield* fail("Missing character or place names. Prepare again.")
+    if (!cast || !landmarks) return yield* fail("Missing character or place names. Retry this turn.")
 
     // This endpoint has no live session. Return a candidate checkpoint alongside
     // the route. If Unity stops, it keeps the previous checkpoint and actual poses.
@@ -81,7 +81,7 @@ export function prepareXr({ setup, session, rovers, performers, goal }: XrReques
       return track ? { ...actor, ...track.motion.path.at(-1)!, status: "Arrived" as const } : actor
     })
     const checkpoint = commitTurn(session, beat, proposed, setup.zones, landmarks)
-    if (!checkpoint) return yield* fail("One of the performers is missing. Prepare again.")
+    if (!checkpoint) return yield* fail("One of the performers is missing. Retry this turn.")
     return {
       number: checkpoint.history.length, narration: beat.narration, cast, landmarks, session: checkpoint,
       tracks: group.map(({ action, motion }) => ({

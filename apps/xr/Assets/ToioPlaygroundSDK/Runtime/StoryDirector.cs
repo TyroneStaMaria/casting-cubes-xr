@@ -153,7 +153,7 @@ namespace toio.Playground
         public void Next()
         {
             if (Ready == null || playback.Active || Loading) return;
-            if (!Unchanged()) { Stop("A cube moved. Prepare this turn again."); return; }
+            if (!Unchanged()) { Stop("A cube moved. Retry this turn."); return; }
             if (!playback.Begin(Ready.tracks, out string error)) { Stop(error); return; }
             Playing = Ready;
             Ready = null;
@@ -182,7 +182,7 @@ namespace toio.Playground
             if (Playing != null)
             {
                 if (!Unchanged(playing: true))
-                    Stop("The cast changed. Prepare this turn again.");
+                    Stop("The cast changed. Retry this turn.");
                 else if (playback.Tick(out string error))
                 {
                     Last = Playing;
@@ -200,7 +200,7 @@ namespace toio.Playground
             }
             if (starts != null && !Unchanged())
             {
-                Stop("A cube moved. Prepare this turn again.");
+                Stop("A cube moved. Retry this turn.");
                 return true;
             }
             if (request == null || !request.isDone) return false;
@@ -241,7 +241,7 @@ namespace toio.Playground
                         Ready.landmarks?.Length != 4 || Ready.tracks == null || Ready.tracks.Length == 0 ||
                         Array.Exists(Ready.tracks, t => t == null || t.rover < 1 || t.rover > starts.Length ||
                             starts[t.rover - 1] == null || t.path is not { Length: > 0 } || Array.Exists(t.path, p => p == null)))
-                        Stop("Invalid cue. Prepare this turn again.");
+                        Stop("Invalid cue. Retry this turn.");
                 }
             }
             catch (ArgumentException) { Stop("Could not read the story reply. Try again."); }

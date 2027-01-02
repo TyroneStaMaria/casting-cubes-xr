@@ -15,6 +15,7 @@ import { commitTurn, type StorySession } from "@casting-cubes/story/storyMemory"
 type Draft = { movement: Primitive; original?: Primitive; ideas?: readonly string[] }
 type Plan = { beat: PlayingTurn; group: Parameters<typeof perform>[1]; repeatsLast: boolean }
 type Turn =
+  | { phase: "stopped" }
   | { phase: "loading" }
   | { phase: "ready"; plan: Plan }
   | { phase: "playing"; beat: PlayingTurn }
@@ -54,7 +55,7 @@ export function describe(movement: Primitive) {
   }
 }
 
-export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rover[]>>, selected: Rover, speed: number) {
+export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rover[]>>, selected: Rover, speed: number, active: boolean) {
   const [text, setText] = useState(farmFable)
   const isFarm = text.trim() === farmFable
   const [session, setSession] = useState<StorySession>({ history: [], characters: [] })
@@ -63,7 +64,7 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
   const request = useRef<AbortController | null>(null)
   const playing = turn?.phase === "playing" ? turn.beat : undefined
   const ready = turn?.phase === "ready" ? turn.plan : undefined
-  const loading = turn?.phase === "loading"
+  const stopped = turn?.phase === "stopped"
   const turnError = turn?.phase === "error" ? turn.message : undefined
   // Show the cast while reading ahead. Stop discards proposed names with the cue.
   const proposed = playing ?? ready?.beat
@@ -73,7 +74,7 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
   const [zones, setZones] = useState<Zone[]>([startingGate])
   const needsGate = isFarm && !zones.some(z => z.id === farmGate)
   const reached = isFarm ? gateProgress(rovers, history).arrived.length : 0
-  const [placement, setPlacementState] = useState<Placement>()
+  const [placement, setPlacement] = useState<Placement>()
   const conflict = placement?.conflict || (placement?.preview && overlaps(placement.preview, zones))
   const [goal, setGoal] = useState<Visit["zone"]>()
   const [performers, setPerformersState] = useState<number[]>([])
@@ -92,7 +93,9 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
   const moving = rovers.some(r => r.status === "Moving")
   const busy = moving || !!playing || !!preview || !!recording
   const finished = history.length >= storyTurns
-  const canPlay = !finished && !!text.trim() && !!library.length && !draft && !busy && !loading && !placement && !needsGate
+  const canCue = active && !finished && !!text.trim() && !!library.length && !draft && !busy && !placement && !needsGate
+  const pending = canCue && turn === null
+  const loading = pending || (canCue && turn?.phase === "loading")
   const beat = playing ?? history.at(-1)
 
   function stepFor(id: number) {
@@ -109,10 +112,10 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
     setNaming(undefined)
   }
 
-  function discardTurn() {
+  function discardTurn(pause = false) {
     request.current?.abort()
     request.current = null
-    setTurn(null)
+    setTurn(pause ? { phase: "stopped" } : null)
     setError("")
   }
 
@@ -121,15 +124,10 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
     setPerformersState(ids)
   }
 
-  function setPlacement(next?: Placement) {
-    if (next && !placement) discardTurn()
-    setPlacementState(next)
-  }
-
-  function cancel() {
+  function cancel(pause = false) {
     cancelNaming()
-    discardTurn()
-    setPlacementState(undefined)
+    discardTurn(pause)
+    setPlacement(undefined)
     setRecording(null)
     cancelAnimationFrame(frame.current)
     setPreview(null)
@@ -166,11 +164,11 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
 
   function updateZone(id: Zone["id"], zone?: Zone) {
     if (busy || draft) return
-    discardTurn()
     if (zone && overlaps(zone, zones)) {
       setPlacement({ id, conflict: true })
       return
     }
+    discardTurn()
     const others = zones.filter(z => z.id !== id)
     setZones(zone ? [...others, zone] : others)
     if (!zone && goal === id) setGoal(undefined)
@@ -178,7 +176,7 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
   }
 
   function changeDraft(next: Draft | null) {
-    discardTurn()
+    setError("")
     cancelNaming()
     setPlacement(undefined)
     setDraft(next)
@@ -230,6 +228,7 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
       setError("Give this movement a different name.")
       return
     }
+    discardTurn()
     setLibrary(draft?.original ? library.map(m => m === draft.original ? movement : m) : [...library, movement])
     changeDraft(null)
   }
@@ -246,7 +245,7 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
 
   // A demonstration preview changes only the drawing, never the published rover pose.
   function tryMove(movement: Primitive) {
-    discardTurn()
+    setError("")
     setPlacement(undefined)
     const path = demonstration ?? trace(selected, movement)
     if (!path.every(inside)) {
@@ -267,24 +266,20 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
     tick(start)
   }
 
-  function start({ beat, group }: Plan) {
-    setTurn({ phase: "playing", beat })
-    setRovers(current => perform(current, group))
-  }
-
   function failTurn(message: string) {
     setTurn({ phase: "error", message })
   }
 
-  async function prepare(actors: Rover[], current: StorySession, requested: number[], target?: Visit["zone"]) {
-    const { payload, resolve } = planTurn(actors, current, {
+  const prepare = useEffectEvent(async () => {
+    if (!pending || request.current) return
+    const { payload, resolve } = planTurn(rovers, session, {
       story: text.trim(), farm: isFarm, zones, library,
-    }, { goal: target, performers: requested })
+    }, { goal, performers })
     if (!payload.choices.length) {
-      failTurn(requested.length > 1
+      failTurn(performers.length > 1
         ? "These rovers can’t move together safely here. Change the group or teach a turn."
-        : target !== undefined
-        ? `No safe move toward ${landmarks[target]}. Choose another place or teach another movement.`
+        : goal !== undefined
+        ? `No safe move toward ${landmarks[goal]}. Choose another place or teach another movement.`
         : "No taught movement fits here. Choose another rover or teach a turn.")
       return
     }
@@ -311,14 +306,21 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
     } finally {
       if (request.current === controller) request.current = null
     }
-  }
+  })
+
+  // Let edits settle before requesting a cue. Stop and failures wait for the reader.
+  useEffect(() => {
+    if (!pending) return
+    const timer = window.setTimeout(() => void prepare(), 500)
+    return () => window.clearTimeout(timer)
+  }, [pending, text, library, zones, performers, goal, rovers, session])
 
   function play() {
-    if (!canPlay || request.current) return
+    if (!canCue || !ready || request.current) return
     if (window.matchMedia("(max-width: 920px)").matches) window.scrollTo(0, 0)
     setError("")
-    if (ready) start(ready)
-    else void prepare(rovers, session, performers, goal)
+    setTurn({ phase: "playing", beat: ready.beat })
+    setRovers(current => perform(current, ready.group))
   }
 
   // A shared turn counts once, only after every performer arrives.
@@ -336,8 +338,7 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
     setGoal(undefined)
     setPerformersState([])
     setSession(completed)
-    if (completed.history.length < storyTurns) void prepare(rovers, completed, [])
-    else setTurn(null)
+    setTurn(null)
   })
 
   useEffect(() => {
@@ -349,7 +350,7 @@ export function useStory(rovers: Rover[], setRovers: Dispatch<SetStateAction<Rov
     availablePresets, addPresets, reached, needsGate,
     rovers, performers, setPerformers, finished,
     library, draft, changeDraft, rename, suggestNames, naming: !!naming, save, remove, recording, setRecording, capture,
-    demonstration, preview, tryMove, history, log, playing, loading, ready, beat, stepFor,
-    error, turnError, moving, busy, canPlay, play, discardTurn, cancel, resetStage,
+    demonstration, preview, tryMove, history, log, playing, loading, ready: canCue ? ready : undefined, beat, stepFor,
+    error, turnError, stopped, moving, busy, canCue, play, retry: discardTurn, cancel, resetStage,
   }
 }

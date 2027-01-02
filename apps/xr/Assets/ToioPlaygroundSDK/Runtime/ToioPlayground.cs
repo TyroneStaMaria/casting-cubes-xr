@@ -292,7 +292,7 @@ namespace toio.Playground
             panel?.CancelInteraction();
             if (story?.Open == true)
             {
-                story.Stop(story == directed ? "Stopped. Retry when ready." : "Stopped. Prepare again when ready.");
+                story.Stop("Stopped. Retry when ready.");
                 BuildPanel();
             }
             manager.StopAll();
