@@ -1550,6 +1550,7 @@ MonoBehaviour:
   recorder: {fileID: 1871361675}
   blockPrefab: {fileID: 4700142452444387473, guid: 7dee2c11156db144d9b1838176b1c849, type: 3}
   lineMaterial: {fileID: 2100000, guid: db799d5ca674dc04f80d3fb1b463df3f, type: 2}
+  questDevelopmentServer: http://192.168.5.206:3000
 --- !u!114 &1871361678
 MonoBehaviour:
   m_ObjectHideFlags: 0

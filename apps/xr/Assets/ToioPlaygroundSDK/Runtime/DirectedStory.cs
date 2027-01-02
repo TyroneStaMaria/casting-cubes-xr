@@ -188,7 +188,7 @@ namespace toio.Playground
                 string json = reply.downloadHandler.text;
                 if (reply.result != UnityWebRequest.Result.Success)
                 {
-                    Pause(JsonUtility.FromJson<StoryError>(json)?.message ?? "Check the story server and try again.");
+                    Pause(JsonUtility.FromJson<StoryError>(json)?.message ?? $"Check the story server at {reply.uri.Authority}.");
                     return;
                 }
                 var cue = JsonUtility.FromJson<StoryDirection>(json);

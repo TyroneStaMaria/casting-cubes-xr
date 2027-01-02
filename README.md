@@ -125,9 +125,11 @@ All `Assets/`, `Builds/`, and `Library/` paths below are relative to `apps/xr/`.
 
 ## Perform a story in Unity or on Quest
 
-1. Set the API key on the computer as described under [Human-led storytelling](#human-led-storytelling). From the repository root, run `pnpm start:server` for either story mode or `pnpm dev` to use the browser as well. Both start the same backend at `http://127.0.0.1:3000` by default.
-2. Desktop Play Mode uses that address directly. On Quest, use [Build Fast APK](#quest-build-and-first-run), connect the headset by USB, allow USB debugging and run `adb reverse tcp:3000 tcp:3000` on the server computer. Keep the cable connected. Plain HTTP is enabled only for development builds. For a release build, set **Story Server** on the **Toio Playground** component to a reachable HTTPS base URL before building. Unity appends `/story/direct` for LLM-led or `/story/xr/` for Human-led.
+1. Set the API key on the computer as described under [Human-led storytelling](#human-led-storytelling). For Quest on a trusted local network, add `HOST=0.0.0.0` to `apps/server/.env` before starting the server. This lets other devices reach the unauthenticated API. Run `pnpm start:server` from the repository root or `pnpm dev` to use the browser as well. Desktop Play Mode uses `http://127.0.0.1:3000`.
+2. Connect Quest to the same network as the computer. In the Playground scene, check **Toio Playground → Quest Development Server** against the computer’s LAN address (`http://<PC-IP>:3000`). Use [Build Fast APK](#quest-build-and-first-run) and install it again whenever the address changes. No USB connection is needed for stories. For release builds, set **Story Server** to a reachable HTTPS base URL. Unity appends `/story/direct` for LLM-led or `/story/xr/` for Human-led.
 3. On Quest, align the simple mat and choose **Use this board**. Desktop Play Mode starts aligned. Place the cubes inside the playable area, at least 33 dots apart. Open settings (the **sliders** icon) and find **Story & session**.
+
+If Quest cannot connect, compare the address in the error with the computer’s current IPv4 address (`ipconfig` on Windows). Open `http://<PC-IP>:3000/health` in the Quest browser to check that the running server is reachable over Wi-Fi. A DHCP reservation on the router can keep the computer’s address stable between demos.
 
 ### LLM-led in Unity and on Quest
 

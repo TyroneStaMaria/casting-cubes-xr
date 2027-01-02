@@ -212,7 +212,7 @@ namespace toio.Playground
                 if (reply.result != UnityWebRequest.Result.Success)
                 {
                     string reason = reply.responseCode == 503 ? JsonUtility.FromJson<StoryError>(json)?.message : null;
-                    Stop(reason ?? "Check the story server and try again.");
+                    Stop(reason ?? $"Check the story server at {reply.uri.Authority}.");
                 }
                 else if (reply.method == UnityWebRequest.kHttpVerbGET)
                 {

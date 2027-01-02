@@ -15,8 +15,10 @@ namespace toio.Playground
         public ToioRecorder recorder;
         public ToioObstacle blockPrefab;
         public Material lineMaterial;
-        [Tooltip("Story backend URL. On a Quest development build, use adb reverse for localhost.")]
+        [Tooltip("Story backend URL. Quest release builds require HTTPS.")]
         public string storyServer = "http://127.0.0.1:3000";
+        [Tooltip("Override Story Server for Quest development builds on the same network as your computer.")]
+        public string questDevelopmentServer;
 
         bool setupPage, editingBlocks, wasAligned, wasReplaying, wasRecording;
         int corner;
@@ -41,8 +43,14 @@ namespace toio.Playground
             ink = new PlaygroundInk(transform, Board, lineMaterial);
             manual = new StoryPlayback(manager);
             gesture = new CubeGesture(Board, manager.actors, Notify, MoveSelection) { Route = new DragRoute() };
-            story = human = new StoryControls(manager, storyServer, panel, ink, BuildPanel, Notify);
-            directed = new DirectedStory(manager, storyServer, panel, ink, BuildPanel, Notify);
+            var server = storyServer;
+            if (ToioMRSetup.OnHeadset && Debug.isDebugBuild && !string.IsNullOrWhiteSpace(questDevelopmentServer))
+            {
+                server = questDevelopmentServer;
+                Debug.Log($"Quest story server {server}");
+            }
+            story = human = new StoryControls(manager, server, panel, ink, BuildPanel, Notify);
+            directed = new DirectedStory(manager, server, panel, ink, BuildPanel, Notify);
             setupPage = !setup.IsAligned;
             UpdateBoardVisibility();
             foreach (var actor in manager.actors)
